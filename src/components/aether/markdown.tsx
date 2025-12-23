@@ -1,0 +1,526 @@
+"use client"
+
+import * as React from "react"
+import { useTranslations } from "next-intl"
+import ReactMarkdown from "react-markdown"
+import remarkGfm from "remark-gfm"
+import remarkMath from "remark-math"
+import remarkGemoji from "remark-gemoji"
+import rehypeKatex from "rehype-katex"
+import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
+import {
+  oneDark,
+  oneLight,
+} from "react-syntax-highlighter/dist/esm/styles/prism"
+import { useTheme } from "next-themes"
+import { Button } from "@/components/ui/button"
+import { Copy, Check } from "lucide-react"
+
+function remarkHighlightEquals() {
+  return (tree: any) => {
+    function walk(node: any) {
+      if (!node || typeof node !== "object") return
+
+      const children: any[] | undefined = Array.isArray(node.children) ? node.children : undefined
+      if (!children) return
+
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i]
+
+        // Skip code blocks / inline code.
+        if (child?.type === "code" || child?.type === "inlineCode") continue
+
+        if (child?.type === "text" && typeof child.value === "string") {
+          const value: string = child.value
+          if (!value.includes("==")) continue
+
+          const parts: any[] = []
+          let pos = 0
+
+          while (pos < value.length) {
+            const start = value.indexOf("==", pos)
+            if (start === -1) {
+              const tail = value.slice(pos)
+              if (tail) parts.push({ type: "text", value: tail })
+              break
+            }
+
+            const before = value.slice(pos, start)
+            if (before) parts.push({ type: "text", value: before })
+
+            const end = value.indexOf("==", start + 2)
+            if (end === -1) {
+              // Unclosed ==... treat as plain text.
+              parts.push({ type: "text", value: value.slice(start) })
+              break
+            }
+
+            const highlighted = value.slice(start + 2, end)
+            if (highlighted) {
+              parts.push({
+                type: "emphasis",
+                children: [{ type: "text", value: highlighted }],
+                data: { hName: "mark" },
+              })
+            } else {
+              // Empty marker (====) -> keep literal.
+              parts.push({ type: "text", value: "====" })
+            }
+
+            pos = end + 2
+          }
+
+          if (parts.length) {
+            children.splice(i, 1, ...parts)
+            i += parts.length - 1
+            continue
+          }
+        }
+
+        walk(child)
+      }
+    }
+
+    walk(tree)
+  }
+}
+
+function remarkSupSub() {
+  return (tree: any) => {
+    function splitDelimitedText(args: {
+      value: string
+      open: string
+      close: string
+      tag: "sup" | "sub"
+    }): any[] {
+      const { value, open, close, tag } = args
+      const parts: any[] = []
+      let pos = 0
+
+      while (pos < value.length) {
+        const start = value.indexOf(open, pos)
+        if (start === -1) {
+          const tail = value.slice(pos)
+          if (tail) parts.push({ type: "text", value: tail })
+          break
+        }
+
+        // For single-tilde subscript, avoid matching double tildes (~~) used for strikethrough.
+        if (open === "~" && value[start + 1] === "~") {
+          const chunk = value.slice(pos, start + 2)
+          if (chunk) parts.push({ type: "text", value: chunk })
+          pos = start + 2
+          continue
+        }
+
+        const before = value.slice(pos, start)
+        if (before) parts.push({ type: "text", value: before })
+
+        const end = value.indexOf(close, start + open.length)
+        if (end === -1) {
+          parts.push({ type: "text", value: value.slice(start) })
+          break
+        }
+
+        // Avoid matching ~~ for subscript (closing).
+        if (close === "~" && value[end + 1] === "~") {
+          parts.push({ type: "text", value: value.slice(start, end + 2) })
+          pos = end + 2
+          continue
+        }
+
+        const inner = value.slice(start + open.length, end)
+        if (inner) {
+          parts.push({
+            type: "emphasis",
+            children: [{ type: "text", value: inner }],
+            data: { hName: tag },
+          })
+        } else {
+          parts.push({ type: "text", value: open + close })
+        }
+
+        pos = end + close.length
+      }
+
+      return parts
+    }
+
+    function walk(node: any) {
+      if (!node || typeof node !== "object") return
+      const children: any[] | undefined = Array.isArray(node.children) ? node.children : undefined
+      if (!children) return
+
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i]
+        if (child?.type === "code" || child?.type === "inlineCode") continue
+
+        if (child?.type === "text" && typeof child.value === "string") {
+          const value: string = child.value
+          if (!value.includes("^") && !value.includes("~")) continue
+
+          // Apply ^...^ first, then ~...~.
+          let parts: any[] = [{ type: "text", value }]
+
+          const apply = (current: any[], open: string, close: string, tag: "sup" | "sub") => {
+            const next: any[] = []
+            for (const p of current) {
+              if (p?.type === "text" && typeof p.value === "string") {
+                next.push(
+                  ...splitDelimitedText({ value: p.value, open, close, tag })
+                )
+              } else {
+                next.push(p)
+              }
+            }
+            return next
+          }
+
+          parts = apply(parts, "^", "^", "sup")
+          parts = apply(parts, "~", "~", "sub")
+
+          // Only replace if we actually created tagged nodes.
+          if (parts.some((p) => p?.data?.hName === "sup" || p?.data?.hName === "sub")) {
+            children.splice(i, 1, ...parts)
+            i += parts.length - 1
+            continue
+          }
+        }
+
+        walk(child)
+      }
+    }
+
+    walk(tree)
+  }
+}
+
+function remarkMathBackslashDelimiters() {
+  // Convert \( ... \) and \[ ... \] to $...$ / $$...$$ so remark-math can parse it.
+  return (tree: any) => {
+    function walk(node: any) {
+      if (!node || typeof node !== "object") return
+      const children: any[] | undefined = Array.isArray(node.children) ? node.children : undefined
+      if (!children) return
+
+      for (const child of children) {
+        if (child?.type === "code" || child?.type === "inlineCode") continue
+        if (child?.type === "text" && typeof child.value === "string") {
+          child.value = child.value
+            .replace(/\\\(([^]*?)\\\)/g, (_match: string, inner: string) => `$${inner}$`)
+            .replace(/\\\[([^]*?)\\\]/g, (_match: string, inner: string) => `$$${inner}$$`)
+        } else {
+          walk(child)
+        }
+      }
+    }
+
+    walk(tree)
+  }
+}
+
+function CodeBlock({
+  className,
+  children,
+  style,
+}: {
+  className?: string
+  children: string
+  style: any
+}) {
+  const t = useTranslations("chat")
+
+  const match = /language-(\w+)/.exec(className ?? "")
+  const language = match?.[1]
+
+  const [copied, setCopied] = React.useState(false)
+  const code = children.replace(/\n$/, "")
+
+  const { resolvedTheme } = useTheme()
+
+  if (language === "mermaid") {
+    return <MermaidBlock code={code} theme={resolvedTheme === "dark" ? "dark" : "default"} />
+  }
+
+  return (
+    <div className="group relative overflow-hidden rounded-lg border bg-muted">
+      <div className="absolute right-2 top-2 z-10">
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="secondary"
+          className="opacity-100 md:opacity-0 md:group-hover:opacity-100 active:scale-95"
+          onClick={async () => {
+            await navigator.clipboard.writeText(code)
+            setCopied(true)
+            window.setTimeout(() => setCopied(false), 2000)
+          }}
+          aria-label={copied ? t("copied") : t("copyCode")}
+        >
+          {copied ? <Check /> : <Copy />}
+        </Button>
+      </div>
+
+      <SyntaxHighlighter
+        language={language}
+        style={style}
+        customStyle={{
+          margin: 0,
+          background: "transparent",
+        }}
+        codeTagProps={{
+          style: {
+            fontFamily: "inherit",
+          },
+        }}
+        wrapLongLines
+      >
+        {code}
+      </SyntaxHighlighter>
+    </div>
+  )
+}
+
+function MermaidBlock({
+  code,
+  theme,
+}: {
+  code: string
+  theme: "default" | "dark"
+}) {
+  const containerRef = React.useRef<HTMLDivElement | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    let cancelled = false
+
+    ;(async () => {
+      try {
+        setError(null)
+
+        const mermaidMod = await import("mermaid")
+        const mermaid = mermaidMod.default
+
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          theme,
+        })
+
+        const id = `mmd-${Math.random().toString(36).slice(2)}`
+        const rendered = await mermaid.render(id, code)
+        const svg = typeof rendered === "string" ? rendered : rendered.svg
+
+        if (cancelled) return
+        if (containerRef.current) {
+          containerRef.current.innerHTML = svg
+        }
+      } catch (e) {
+        if (cancelled) return
+        const msg = e instanceof Error ? e.message : "Failed to render Mermaid diagram"
+        setError(msg)
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [code, theme])
+
+  return (
+    <div className="overflow-x-auto rounded-lg border bg-background p-3">
+      {error ? (
+        <pre className="whitespace-pre-wrap text-xs text-muted-foreground">
+          {error}
+        </pre>
+      ) : (
+        <div ref={containerRef} />
+      )}
+    </div>
+  )
+}
+
+export const Markdown = React.memo(function Markdown({ content }: { content: string }) {
+  const { resolvedTheme } = useTheme()
+  const syntaxStyle = resolvedTheme === "light" ? oneLight : oneDark
+
+  return (
+    <div className="space-y-3 text-sm leading-6">
+      <ReactMarkdown
+        // Keep raw HTML disabled for safety.
+        remarkPlugins={[
+          remarkGfm,
+          remarkMathBackslashDelimiters,
+          remarkMath,
+          remarkGemoji,
+          remarkHighlightEquals,
+          remarkSupSub,
+        ]}
+        rehypePlugins={[rehypeKatex]}
+        components={{
+          h1({ children }) {
+            return <h1 className="text-xl font-semibold leading-7">{children}</h1>
+          },
+          h2({ children }) {
+            return <h2 className="text-lg font-semibold leading-7">{children}</h2>
+          },
+          h3({ children }) {
+            return <h3 className="text-base font-semibold leading-7">{children}</h3>
+          },
+          h4({ children }) {
+            return <h4 className="text-sm font-semibold leading-6">{children}</h4>
+          },
+          h5({ children }) {
+            return <h5 className="text-sm font-semibold leading-6">{children}</h5>
+          },
+          h6({ children }) {
+            return <h6 className="text-sm font-semibold leading-6 text-muted-foreground">{children}</h6>
+          },
+          p({ children }) {
+            return <p className="text-sm leading-6">{children}</p>
+          },
+          hr() {
+            return <hr className="my-3 border-muted-foreground/20" />
+          },
+          ul({ children }) {
+            return <ul className="ml-5 list-disc space-y-1">{children}</ul>
+          },
+          ol({ children }) {
+            return <ol className="ml-5 list-decimal space-y-1">{children}</ol>
+          },
+          li({ children }) {
+            return <li className="leading-6">{children}</li>
+          },
+          input({ checked, type, ...props }) {
+            // Task list checkboxes (GFM). Render as non-interactive UI.
+            if (type === "checkbox") {
+              return (
+                <input
+                  type="checkbox"
+                  checked={Boolean(checked)}
+                  readOnly
+                  disabled
+                  className="mr-2 align-middle"
+                  {...props}
+                />
+              )
+            }
+            return <input type={type} {...props} />
+          },
+          del({ children }) {
+            return <del className="opacity-80">{children}</del>
+          },
+          mark({ children }) {
+            return (
+              <mark className="rounded bg-accent px-1 py-0.5 text-accent-foreground">
+                {children}
+              </mark>
+            )
+          },
+          sup({ children }) {
+            return <sup className="align-super text-xs">{children}</sup>
+          },
+          sub({ children }) {
+            return <sub className="align-sub text-xs">{children}</sub>
+          },
+          a({ href, children }) {
+            return (
+              <a
+                href={href}
+                className="underline underline-offset-4"
+                target="_blank"
+                rel="noreferrer"
+              >
+                {children}
+              </a>
+            )
+          },
+          img({ src, alt }) {
+            // Plain <img> is allowed (no raw HTML). Keep it responsive.
+            if (!src) return null
+            return (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={src}
+                alt={alt ?? ""}
+                loading="lazy"
+                className="max-h-[420px] w-auto max-w-full rounded-lg border"
+              />
+            )
+          },
+          blockquote({ children }) {
+            return (
+              <blockquote className="border-l-2 pl-4 text-muted-foreground">
+                {children}
+              </blockquote>
+            )
+          },
+          section({ children, ...props }) {
+            // Footnotes produced by remark-gfm often render as <section data-footnotes>...
+            if (Object.prototype.hasOwnProperty.call(props, "data-footnotes")) {
+              return (
+                <section className="mt-4 rounded-lg border bg-muted/20 p-3" {...props}>
+                  <div className="mb-2 text-xs font-medium text-muted-foreground">Footnotes</div>
+                  <div className="text-sm">{children}</div>
+                </section>
+              )
+            }
+            return <section {...props}>{children}</section>
+          },
+          dl({ children }) {
+            return <dl className="space-y-2">{children}</dl>
+          },
+          dt({ children }) {
+            return <dt className="font-medium">{children}</dt>
+          },
+          dd({ children }) {
+            return <dd className="ml-4 text-muted-foreground">{children}</dd>
+          },
+          table({ children }) {
+            return (
+              <div className="w-full overflow-x-auto rounded-lg border">
+                <table className="w-full text-left text-sm">{children}</table>
+              </div>
+            )
+          },
+          thead({ children }) {
+            return <thead className="bg-muted/50">{children}</thead>
+          },
+          tbody({ children }) {
+            return <tbody>{children}</tbody>
+          },
+          tr({ children }) {
+            return <tr className="border-t">{children}</tr>
+          },
+          th({ children }) {
+            return <th className="px-3 py-2 font-medium">{children}</th>
+          },
+          td({ children }) {
+            return <td className="px-3 py-2 align-top">{children}</td>
+          },
+          code({ className, children, ...props }) {
+            const text = String(children)
+            const isBlock = Boolean(className)
+            if (!isBlock) {
+              return (
+                <code
+                  className="rounded bg-muted px-1 py-0.5 font-mono text-sm"
+                  {...props}
+                >
+                  {children}
+                </code>
+              )
+            }
+
+            return <CodeBlock className={className} style={syntaxStyle}>{text}</CodeBlock>
+          },
+          pre({ children }) {
+            return <>{children}</>
+          },
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  )
+})
