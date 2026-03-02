@@ -32,6 +32,16 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 
 import { Markdown } from "@/components/aether/markdown"
 import { MODEL_OPTIONS, type ModelOption, SYSTEM_PROMPT_PRESETS } from "@/lib/aether-constants"
@@ -408,6 +418,20 @@ function MessageBubble({
 
 const MemoMessageBubble = React.memo(MessageBubble)
 
+function replaceMessageText(message: UIMessage, nextText: string): UIMessage {
+  const hasText = message.parts.some((part) => part.type === "text")
+  if (!hasText) return message
+
+  const nextParts = message.parts.map((part) =>
+    part.type === "text" ? { ...part, text: nextText } : part
+  )
+
+  return {
+    ...message,
+    parts: nextParts,
+  }
+}
+
 const MessagesPane = React.memo(function MessagesPane({
   listRef,
   messages,
@@ -417,6 +441,13 @@ const MessagesPane = React.memo(function MessagesPane({
   lastAssistantId,
   lastAssistantFinishReason,
   timings,
+  editingMessageId,
+  editingDraft,
+  onStartEdit,
+  onChangeEditingDraft,
+  onCancelEdit,
+  onSaveEdit,
+  onRequestDeleteMessage,
   onRetry,
   onDismiss,
 }: {
@@ -428,6 +459,13 @@ const MessagesPane = React.memo(function MessagesPane({
   lastAssistantId: string | null
   lastAssistantFinishReason: string | null
   timings: Record<string, number>
+  editingMessageId: string | null
+  editingDraft: string
+  onStartEdit: (message: UIMessage) => void
+  onChangeEditingDraft: (value: string) => void
+  onCancelEdit: () => void
+  onSaveEdit: () => void
+  onRequestDeleteMessage: (message: UIMessage) => void
   onRetry: () => void
   onDismiss: () => void
 }) {
@@ -446,7 +484,7 @@ const MessagesPane = React.memo(function MessagesPane({
         ) : null}
 
         {messages.map((m) => (
-          <div key={m.id} className="space-y-1">
+          <div key={m.id} className="group space-y-1">
             <MemoMessageBubble
               message={m}
               streamUpdateIntervalMs={streamUpdateIntervalMs}
@@ -467,6 +505,61 @@ const MessagesPane = React.memo(function MessagesPane({
             {m.role === "assistant" && m.id === lastAssistantId && timings[m.id] ? (
               <div className="pl-11 text-xs text-muted-foreground">
                 {t("generatedIn", { seconds: (timings[m.id] / 1000).toFixed(1) })}
+              </div>
+            ) : null}
+
+            {status === "ready" ? (
+              <div
+                className={cn(
+                  "mt-1 flex gap-1",
+                  m.role === "assistant"
+                    ? "justify-start pl-11 opacity-100 transition-opacity md:opacity-0 md:pointer-events-none md:group-hover:opacity-100 md:group-hover:pointer-events-auto"
+                    : "justify-end pr-1"
+                )}
+              >
+                {editingMessageId === m.id ? null : (
+                  <>
+                    {m.role === "user" ? (
+                      <Button type="button" variant="ghost" size="sm" onClick={() => onStartEdit(m)}>
+                        {t("edit")}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => onRequestDeleteMessage(m)}
+                    >
+                      {t("delete")}
+                    </Button>
+                  </>
+                )}
+              </div>
+            ) : null}
+
+            {m.role === "user" && editingMessageId === m.id ? (
+              <div className="mt-2 flex justify-end">
+                <div className="w-full max-w-[min(720px,100%)] space-y-2">
+                  <Textarea
+                    value={editingDraft}
+                    onChange={(e) => onChangeEditingDraft(e.target.value)}
+                    className="min-h-[96px] rounded-xl bg-background"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" variant="secondary" size="sm" onClick={onCancelEdit}>
+                      {t("cancel")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={onSaveEdit}
+                      disabled={editingDraft.trim().length === 0}
+                    >
+                      {t("save")}
+                    </Button>
+                  </div>
+                </div>
               </div>
             ) : null}
           </div>
@@ -812,6 +905,9 @@ export function ChatPanel() {
 
   const startedAtRef = React.useRef<number | null>(null)
   const [timings, setTimings] = React.useState<Record<string, number>>({})
+  const [editingMessageId, setEditingMessageId] = React.useState<string | null>(null)
+  const [editingDraft, setEditingDraft] = React.useState("")
+  const [pendingDeleteMessage, setPendingDeleteMessage] = React.useState<UIMessage | null>(null)
 
   const lastAssistantId = React.useMemo(() => {
     const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant")
@@ -836,6 +932,14 @@ export function ChatPanel() {
       }))
     }
   }, [messages, status])
+
+  React.useEffect(() => {
+    if (!editingMessageId) return
+    const stillExists = messages.some((m) => m.id === editingMessageId)
+    if (stillExists) return
+    setEditingMessageId(null)
+    setEditingDraft("")
+  }, [editingMessageId, messages])
 
   const autosizeRafIdRef = React.useRef<number | null>(null)
   const autosize = React.useCallback(() => {
@@ -916,6 +1020,70 @@ export function ChatPanel() {
       parts: [{ type: "text", text: finalText }],
     })
   }
+
+  const handleStartEditMessage = React.useCallback((message: UIMessage) => {
+    setEditingMessageId(message.id)
+    setEditingDraft(messageText(message))
+  }, [])
+
+  const handleCancelEditMessage = React.useCallback(() => {
+    setEditingMessageId(null)
+    setEditingDraft("")
+  }, [])
+
+  const handleSaveEditMessage = React.useCallback(() => {
+    if (!editingMessageId) return
+    const nextText = editingDraft.trim()
+    if (!nextText) return
+
+    const nextMessages = messages.map((message) =>
+      message.id === editingMessageId ? replaceMessageText(message, nextText) : message
+    )
+
+    setMessages(nextMessages)
+    upsertActiveChatMessages(nextMessages)
+    setEditingMessageId(null)
+    setEditingDraft("")
+  }, [editingDraft, editingMessageId, messages, setMessages, upsertActiveChatMessages])
+
+  const handleDeleteMessage = React.useCallback(
+    (targetMessage: UIMessage) => {
+      const targetIndex = messages.findIndex((message) => message.id === targetMessage.id)
+      if (targetIndex < 0) return
+
+      const idsToDelete = new Set<string>([targetMessage.id])
+      if (targetMessage.role === "user") {
+        const nextMessage = messages[targetIndex + 1]
+        if (nextMessage?.role === "assistant") {
+          idsToDelete.add(nextMessage.id)
+        }
+      }
+
+      const nextMessages = messages.filter((message) => !idsToDelete.has(message.id))
+      setMessages(nextMessages)
+      upsertActiveChatMessages(nextMessages)
+
+      if (editingMessageId && idsToDelete.has(editingMessageId)) {
+        setEditingMessageId(null)
+        setEditingDraft("")
+      }
+    },
+    [editingMessageId, messages, setMessages, upsertActiveChatMessages]
+  )
+
+  const pendingDeletePair = React.useMemo(() => {
+    if (!pendingDeleteMessage) return false
+    if (pendingDeleteMessage.role !== "user") return false
+    const index = messages.findIndex((m) => m.id === pendingDeleteMessage.id)
+    if (index < 0) return false
+    return messages[index + 1]?.role === "assistant"
+  }, [messages, pendingDeleteMessage])
+
+  const handleConfirmDeleteMessage = React.useCallback(() => {
+    if (!pendingDeleteMessage) return
+    handleDeleteMessage(pendingDeleteMessage)
+    setPendingDeleteMessage(null)
+  }, [handleDeleteMessage, pendingDeleteMessage])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1069,9 +1237,41 @@ export function ChatPanel() {
         lastAssistantId={lastAssistantId}
         lastAssistantFinishReason={lastAssistantFinishReason}
         timings={timings}
+        editingMessageId={editingMessageId}
+        editingDraft={editingDraft}
+        onStartEdit={handleStartEditMessage}
+        onChangeEditingDraft={setEditingDraft}
+        onCancelEdit={handleCancelEditMessage}
+        onSaveEdit={handleSaveEditMessage}
+        onRequestDeleteMessage={setPendingDeleteMessage}
         onRetry={handleRetry}
         onDismiss={handleDismiss}
       />
+
+      <AlertDialog
+        open={pendingDeleteMessage != null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteMessage(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("deleteMessageTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDeletePair ? t("deleteMessageDescPair") : t("deleteMessageDesc")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={handleConfirmDeleteMessage}
+            >
+              {t("delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <div className="border-t bg-background/95 p-3 backdrop-blur supports-[backdrop-filter]:bg-background/60">
         <form
