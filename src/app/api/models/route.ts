@@ -1,35 +1,89 @@
-function normalizeBaseUrl(value: string): string {
-  const trimmed = value.trim().replace(/\/+$/, "")
-  if (!trimmed) return ""
-  if (trimmed.endsWith("/v1")) return trimmed
-  return `${trimmed}/v1`
+import { validateProxyBaseUrl } from "@/lib/proxy-url"
+import { checkRateLimit } from "@/lib/rate-limit"
+
+type ModelApiItem = {
+  id?: unknown
+  label?: unknown
+  context_length?: unknown
+  contextLength?: unknown
+  context_window?: unknown
+  contextWindow?: unknown
+  max_context_tokens?: unknown
+  maxContextTokens?: unknown
+  max_output_tokens?: unknown
+  maxOutputTokens?: unknown
+  output_tokens?: unknown
+  outputTokens?: unknown
+}
+
+function toFinitePositiveInt(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined
+  return Math.floor(value)
 }
 
 export async function POST(req: Request) {
+  const rate = await checkRateLimit(req, {
+    prefix: "aether:models",
+    limit: 60,
+    window: "5 m",
+  })
+
+  if (!rate.allowed) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((rate.reset - Date.now()) / 1000))
+    return Response.json(
+      {
+        error: "Rate limit exceeded. Please retry later.",
+        retryAfterSeconds,
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(retryAfterSeconds),
+          "X-RateLimit-Remaining": "0",
+        },
+      }
+    )
+  }
+
   const json = (await req.json().catch(() => null)) as null | {
     proxyBaseUrl?: string
     proxyApiKey?: string
   }
 
   if (!json) {
-    return Response.json({ error: "Invalid JSON body" }, { status: 400 })
+    return Response.json(
+      { error: "Invalid JSON body" },
+      {
+        status: 400,
+        headers: { "X-RateLimit-Remaining": String(Math.max(0, rate.remaining)) },
+      }
+    )
   }
 
-  const proxyBaseUrl = normalizeBaseUrl(json.proxyBaseUrl ?? "")
+  const proxyBaseUrlResult = validateProxyBaseUrl(json.proxyBaseUrl ?? "")
   const proxyApiKey = json.proxyApiKey ?? ""
 
-  if (!proxyBaseUrl) {
+  if (!proxyBaseUrlResult.ok) {
     return Response.json(
-      { error: "Missing ProxyAPI Base URL" },
-      { status: 400 }
+      { error: proxyBaseUrlResult.error },
+      {
+        status: 400,
+        headers: { "X-RateLimit-Remaining": String(Math.max(0, rate.remaining)) },
+      }
     )
   }
 
   if (!proxyApiKey) {
-    return Response.json({ error: "Missing ProxyAPI API Key" }, { status: 400 })
+    return Response.json(
+      { error: "Missing ProxyAPI API Key" },
+      {
+        status: 400,
+        headers: { "X-RateLimit-Remaining": String(Math.max(0, rate.remaining)) },
+      }
+    )
   }
 
-  const res = await fetch(`${proxyBaseUrl}/models`, {
+  const res = await fetch(`${proxyBaseUrlResult.proxyBaseUrl}/models`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${proxyApiKey}`,
@@ -47,42 +101,40 @@ export async function POST(req: Request) {
         status: res.status,
         detail: text.slice(0, 1000),
       },
-      { status: 502 }
+      {
+        status: 502,
+        headers: { "X-RateLimit-Remaining": String(Math.max(0, rate.remaining)) },
+      }
     )
   }
 
-  const data = (await res.json().catch(() => null)) as any
-  const models: any[] = Array.isArray(data?.data) ? data.data : []
+  const data = (await res.json().catch(() => null)) as { data?: unknown } | null
+  const models: ModelApiItem[] = Array.isArray(data?.data)
+    ? (data.data as ModelApiItem[])
+    : []
 
   const items = models
     .map((m) => {
-      const id = m?.id
+      const id = m.id
       if (typeof id !== "string" || id.length === 0) return null
 
       const rawContext =
-        m?.context_length ??
-        m?.contextLength ??
-        m?.context_window ??
-        m?.contextWindow ??
-        m?.max_context_tokens ??
-        m?.maxContextTokens
+        m.context_length ??
+        m.contextLength ??
+        m.context_window ??
+        m.contextWindow ??
+        m.max_context_tokens ??
+        m.maxContextTokens
 
       const rawMaxOutput =
-        m?.max_output_tokens ?? m?.maxOutputTokens ?? m?.output_tokens ?? m?.outputTokens
+        m.max_output_tokens ?? m.maxOutputTokens ?? m.output_tokens ?? m.outputTokens
 
-      const contextLength =
-        typeof rawContext === "number" && Number.isFinite(rawContext) && rawContext > 0
-          ? Math.floor(rawContext)
-          : undefined
-
-      const maxOutputTokens =
-        typeof rawMaxOutput === "number" && Number.isFinite(rawMaxOutput) && rawMaxOutput > 0
-          ? Math.floor(rawMaxOutput)
-          : undefined
+      const contextLength = toFinitePositiveInt(rawContext)
+      const maxOutputTokens = toFinitePositiveInt(rawMaxOutput)
 
       return {
         id,
-        label: String(m?.label ?? id),
+        label: typeof m.label === "string" && m.label.length > 0 ? m.label : id,
         ...(contextLength ? { contextLength } : {}),
         ...(maxOutputTokens ? { maxOutputTokens } : {}),
       }
@@ -91,5 +143,10 @@ export async function POST(req: Request) {
 
   items.sort((a, b) => a.id.localeCompare(b.id))
 
-  return Response.json({ models: items })
+  return Response.json(
+    { models: items },
+    {
+      headers: { "X-RateLimit-Remaining": String(Math.max(0, rate.remaining)) },
+    }
+  )
 }

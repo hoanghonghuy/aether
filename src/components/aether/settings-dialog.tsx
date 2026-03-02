@@ -30,6 +30,30 @@ import { useTheme } from "next-themes"
 import { useChatStore } from "@/stores/chat-store"
 import { downloadTextFile } from "@/lib/download"
 
+type ImportedSettingsPayload = {
+  locale?: unknown
+  sendKey?: unknown
+  proxyBaseUrl?: unknown
+  proxyApiKey?: unknown
+  maxContextTokens?: unknown
+  maxOutputTokens?: unknown
+  streamPersistThrottleMs?: unknown
+  streamMarkdownUpdateIntervalMs?: unknown
+  cloudSyncEnabled?: unknown
+  supabaseUrl?: unknown
+  supabaseAnonKey?: unknown
+  systemPromptPresets?: {
+    default?: unknown
+    concise?: unknown
+    code?: unknown
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object") return null
+  return value as Record<string, unknown>
+}
+
 export function SettingsDialog({
   trigger,
 }: {
@@ -47,6 +71,8 @@ export function SettingsDialog({
     setSendKey,
     setMaxContextTokens,
     setMaxOutputTokens,
+    setStreamPersistThrottleMs,
+    setStreamMarkdownUpdateIntervalMs,
     setCloudSyncEnabled,
     setSupabaseUrl,
     setSupabaseAnonKey,
@@ -72,6 +98,12 @@ export function SettingsDialog({
   const [maxOutputTokens, setLocalMaxOutputTokens] = React.useState<string>(
     settings.maxOutputTokens == null ? "" : String(settings.maxOutputTokens)
   )
+  const [streamPersistThrottleMs, setLocalStreamPersistThrottleMs] = React.useState<string>(
+    String(settings.streamPersistThrottleMs)
+  )
+  const [streamMarkdownUpdateIntervalMs, setLocalStreamMarkdownUpdateIntervalMs] = React.useState<
+    "100" | "180" | "300"
+  >(String(settings.streamMarkdownUpdateIntervalMs) as "100" | "180" | "300")
   const [cloudSyncEnabled, setLocalCloudSyncEnabled] = React.useState(
     settings.cloudSyncEnabled,
   )
@@ -98,6 +130,10 @@ export function SettingsDialog({
     setLocalSendKey(settings.sendKey)
     setLocalMaxContextTokens(settings.maxContextTokens == null ? "" : String(settings.maxContextTokens))
     setLocalMaxOutputTokens(settings.maxOutputTokens == null ? "" : String(settings.maxOutputTokens))
+    setLocalStreamPersistThrottleMs(String(settings.streamPersistThrottleMs))
+    setLocalStreamMarkdownUpdateIntervalMs(
+      String(settings.streamMarkdownUpdateIntervalMs) as "100" | "180" | "300"
+    )
     setLocalCloudSyncEnabled(settings.cloudSyncEnabled)
     setLocalSupabaseUrl(settings.supabaseUrl)
     setLocalSupabaseAnonKey(settings.supabaseAnonKey)
@@ -113,6 +149,8 @@ export function SettingsDialog({
     settings.sendKey,
     settings.maxContextTokens,
     settings.maxOutputTokens,
+    settings.streamPersistThrottleMs,
+    settings.streamMarkdownUpdateIntervalMs,
     settings.supabaseAnonKey,
     settings.supabaseUrl,
     settings.systemPromptPresets.default,
@@ -149,6 +187,8 @@ export function SettingsDialog({
         sendKey: settings.sendKey,
         maxContextTokens: settings.maxContextTokens,
         maxOutputTokens: settings.maxOutputTokens,
+        streamPersistThrottleMs: settings.streamPersistThrottleMs,
+        streamMarkdownUpdateIntervalMs: settings.streamMarkdownUpdateIntervalMs,
         cloudSyncEnabled: settings.cloudSyncEnabled,
         supabaseUrl: settings.supabaseUrl,
         supabaseAnonKey: settings.supabaseAnonKey,
@@ -164,30 +204,50 @@ export function SettingsDialog({
 
   const applyImportedSettings = React.useCallback(
     (data: unknown) => {
-      const root = data as any
-      const imported = (root && typeof root === "object" && "settings" in root)
-        ? root.settings
-        : root
+      const root = asRecord(data)
+      const imported =
+        root && "settings" in root ? root.settings : root
 
-      if (!imported || typeof imported !== "object") {
+      const importedRecord = asRecord(imported)
+
+      if (!importedRecord) {
         throw new Error("Invalid settings JSON")
       }
 
-      const nextLocale = imported.locale === "en" || imported.locale === "vi" ? imported.locale : null
-      const nextSendKey = imported.sendKey === "enter" || imported.sendKey === "ctrlEnter" ? imported.sendKey : null
+      const importedPayload = importedRecord as ImportedSettingsPayload
 
-      const nextProxyBaseUrl = typeof imported.proxyBaseUrl === "string" ? imported.proxyBaseUrl : null
-      const nextProxyApiKey = typeof imported.proxyApiKey === "string" ? imported.proxyApiKey : null
+      const nextLocale =
+        importedPayload.locale === "en" || importedPayload.locale === "vi"
+          ? importedPayload.locale
+          : null
+      const nextSendKey =
+        importedPayload.sendKey === "enter" || importedPayload.sendKey === "ctrlEnter"
+          ? importedPayload.sendKey
+          : null
 
-      const nextMaxContextTokens = parseOptionalPositiveInt(imported.maxContextTokens)
-      const nextMaxOutputTokens = parseOptionalPositiveInt(imported.maxOutputTokens)
+      const nextProxyBaseUrl =
+        typeof importedPayload.proxyBaseUrl === "string" ? importedPayload.proxyBaseUrl : null
+      const nextProxyApiKey =
+        typeof importedPayload.proxyApiKey === "string" ? importedPayload.proxyApiKey : null
+
+      const nextMaxContextTokens = parseOptionalPositiveInt(importedPayload.maxContextTokens)
+      const nextMaxOutputTokens = parseOptionalPositiveInt(importedPayload.maxOutputTokens)
+      const nextStreamPersistThrottleMs = parseOptionalPositiveInt(importedPayload.streamPersistThrottleMs)
+      const nextStreamMarkdownUpdateIntervalMs =
+        importedPayload.streamMarkdownUpdateIntervalMs === 100 ||
+        importedPayload.streamMarkdownUpdateIntervalMs === 180 ||
+        importedPayload.streamMarkdownUpdateIntervalMs === 300
+          ? importedPayload.streamMarkdownUpdateIntervalMs
+          : null
 
       const nextCloudSyncEnabled =
-        typeof imported.cloudSyncEnabled === "boolean" ? imported.cloudSyncEnabled : null
-      const nextSupabaseUrl = typeof imported.supabaseUrl === "string" ? imported.supabaseUrl : null
-      const nextSupabaseAnonKey = typeof imported.supabaseAnonKey === "string" ? imported.supabaseAnonKey : null
+        typeof importedPayload.cloudSyncEnabled === "boolean" ? importedPayload.cloudSyncEnabled : null
+      const nextSupabaseUrl =
+        typeof importedPayload.supabaseUrl === "string" ? importedPayload.supabaseUrl : null
+      const nextSupabaseAnonKey =
+        typeof importedPayload.supabaseAnonKey === "string" ? importedPayload.supabaseAnonKey : null
 
-      const importedPresets = imported.systemPromptPresets
+      const importedPresets = importedPayload.systemPromptPresets
       const nextPresetDefault =
         typeof importedPresets?.default === "string" ? importedPresets.default : null
       const nextPresetConcise =
@@ -203,6 +263,12 @@ export function SettingsDialog({
       if (nextSendKey != null) setSendKey(nextSendKey)
       setMaxContextTokens(nextMaxContextTokens)
       setMaxOutputTokens(nextMaxOutputTokens)
+      if (nextStreamPersistThrottleMs != null) {
+        setStreamPersistThrottleMs(Math.max(200, nextStreamPersistThrottleMs))
+      }
+      if (nextStreamMarkdownUpdateIntervalMs != null) {
+        setStreamMarkdownUpdateIntervalMs(nextStreamMarkdownUpdateIntervalMs)
+      }
       if (nextCloudSyncEnabled != null) setCloudSyncEnabled(nextCloudSyncEnabled)
       if (nextSupabaseUrl != null) setSupabaseUrl(nextSupabaseUrl)
       if (nextSupabaseAnonKey != null) setSupabaseAnonKey(nextSupabaseAnonKey)
@@ -221,6 +287,12 @@ export function SettingsDialog({
       if (nextSendKey != null) setLocalSendKey(nextSendKey)
       setLocalMaxContextTokens(nextMaxContextTokens == null ? "" : String(nextMaxContextTokens))
       setLocalMaxOutputTokens(nextMaxOutputTokens == null ? "" : String(nextMaxOutputTokens))
+      if (nextStreamPersistThrottleMs != null) {
+        setLocalStreamPersistThrottleMs(String(Math.max(200, nextStreamPersistThrottleMs)))
+      }
+      if (nextStreamMarkdownUpdateIntervalMs != null) {
+        setLocalStreamMarkdownUpdateIntervalMs(String(nextStreamMarkdownUpdateIntervalMs) as "100" | "180" | "300")
+      }
       if (nextCloudSyncEnabled != null) setLocalCloudSyncEnabled(nextCloudSyncEnabled)
       if (nextSupabaseUrl != null) setLocalSupabaseUrl(nextSupabaseUrl)
       if (nextSupabaseAnonKey != null) setLocalSupabaseAnonKey(nextSupabaseAnonKey)
@@ -237,6 +309,8 @@ export function SettingsDialog({
       setLocale,
       setMaxContextTokens,
       setMaxOutputTokens,
+      setStreamPersistThrottleMs,
+      setStreamMarkdownUpdateIntervalMs,
       setProxyApiKey,
       setProxyBaseUrl,
       setSendKey,
@@ -422,6 +496,37 @@ export function SettingsDialog({
               />
               <p className="text-sm text-muted-foreground">{t("maxOutputTokensHelp")}</p>
             </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor="streamPersistThrottleMs">{t("streamPersistThrottleMs")}</Label>
+              <Input
+                id="streamPersistThrottleMs"
+                inputMode="numeric"
+                placeholder="1200"
+                value={streamPersistThrottleMs}
+                onChange={(e) => setLocalStreamPersistThrottleMs(e.target.value)}
+                autoComplete="off"
+              />
+              <p className="text-sm text-muted-foreground">{t("streamPersistThrottleMsHelp")}</p>
+            </div>
+
+            <div className="grid gap-2">
+              <Label>{t("streamMarkdownUpdateIntervalMs")}</Label>
+              <Select
+                value={streamMarkdownUpdateIntervalMs}
+                onValueChange={(v) => setLocalStreamMarkdownUpdateIntervalMs(v as "100" | "180" | "300")}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="180" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="100">100 ms</SelectItem>
+                  <SelectItem value="180">180 ms</SelectItem>
+                  <SelectItem value="300">300 ms</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-sm text-muted-foreground">{t("streamMarkdownUpdateIntervalMsHelp")}</p>
+            </div>
           </TabsContent>
 
           <TabsContent value="data" className="mt-4 space-y-4">
@@ -605,13 +710,38 @@ export function SettingsDialog({
               const nextMaxOutput = parsedMaxOutput
                 ? Math.max(0, Number(parsedMaxOutput))
                 : null
+              const parsedStreamPersistThrottleMs = streamPersistThrottleMs.trim()
+              const nextStreamPersistThrottleMs = parsedStreamPersistThrottleMs
+                ? Math.max(200, Number(parsedStreamPersistThrottleMs))
+                : settings.streamPersistThrottleMs
+
+              const normalizedMaxContext =
+                typeof nextMaxContext === "number" && Number.isFinite(nextMaxContext)
+                  ? nextMaxContext
+                  : null
+              const normalizedMaxOutput =
+                typeof nextMaxOutput === "number" && Number.isFinite(nextMaxOutput)
+                  ? nextMaxOutput
+                  : null
+              const normalizedStreamPersistThrottleMs =
+                typeof nextStreamPersistThrottleMs === "number" && Number.isFinite(nextStreamPersistThrottleMs)
+                  ? Math.floor(nextStreamPersistThrottleMs)
+                  : settings.streamPersistThrottleMs
+              const normalizedStreamMarkdownUpdateIntervalMs =
+                streamMarkdownUpdateIntervalMs === "100" ||
+                streamMarkdownUpdateIntervalMs === "180" ||
+                streamMarkdownUpdateIntervalMs === "300"
+                  ? (Number(streamMarkdownUpdateIntervalMs) as 100 | 180 | 300)
+                  : settings.streamMarkdownUpdateIntervalMs
 
               setLocale(locale)
               setProxyBaseUrl(proxyBaseUrl.trim())
               setProxyApiKey(proxyApiKey)
               setSendKey(sendKey)
-              setMaxContextTokens(Number.isFinite(nextMaxContext as any) ? (nextMaxContext as number) : null)
-              setMaxOutputTokens(Number.isFinite(nextMaxOutput as any) ? (nextMaxOutput as number) : null)
+              setMaxContextTokens(normalizedMaxContext)
+              setMaxOutputTokens(normalizedMaxOutput)
+              setStreamPersistThrottleMs(normalizedStreamPersistThrottleMs)
+              setStreamMarkdownUpdateIntervalMs(normalizedStreamMarkdownUpdateIntervalMs)
               setCloudSyncEnabled(cloudSyncEnabled)
               setSupabaseUrl(supabaseUrl.trim())
               setSupabaseAnonKey(supabaseAnonKey.trim())

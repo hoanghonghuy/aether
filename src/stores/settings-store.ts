@@ -20,6 +20,10 @@ export type AetherSettings = {
   maxContextTokens: number | null
   // maxOutputTokens is forwarded to the model provider (output token cap).
   maxOutputTokens: number | null
+  // Throttle duration (ms) for persisting streaming chat snapshots to local store.
+  streamPersistThrottleMs: number
+  // UI update interval (ms) for progressive markdown rendering while streaming.
+  streamMarkdownUpdateIntervalMs: 100 | 180 | 300
   cloudSyncEnabled: boolean
   supabaseUrl: string
   supabaseAnonKey: string
@@ -37,6 +41,8 @@ type SettingsState = {
   setSendKey: (value: "enter" | "ctrlEnter") => void
   setMaxContextTokens: (value: number | null) => void
   setMaxOutputTokens: (value: number | null) => void
+  setStreamPersistThrottleMs: (value: number) => void
+  setStreamMarkdownUpdateIntervalMs: (value: 100 | 180 | 300) => void
   setCloudSyncEnabled: (value: boolean) => void
   setSupabaseUrl: (value: string) => void
   setSupabaseAnonKey: (value: string) => void
@@ -44,13 +50,20 @@ type SettingsState = {
   setSystemPromptPresets: (value: Partial<EditableSystemPromptPresets>) => void
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object") return null
+  return value as Record<string, unknown>
+}
+
 const DEFAULT_SETTINGS: AetherSettings = {
   locale: "en",
-  proxyBaseUrl: "https://hoanghonghuy-proxy-api.hf.space",
-  proxyApiKey: "proxy-api",
+  proxyBaseUrl: "",
+  proxyApiKey: "",
   sendKey: "enter",
   maxContextTokens: null,
   maxOutputTokens: null,
+  streamPersistThrottleMs: 1200,
+  streamMarkdownUpdateIntervalMs: 180,
   cloudSyncEnabled: false,
   supabaseUrl: "",
   supabaseAnonKey: "",
@@ -93,6 +106,14 @@ export const useSettingsStore = create<SettingsState>()(
         set((state) => ({
           settings: { ...state.settings, maxOutputTokens: value },
         })),
+      setStreamPersistThrottleMs: (value) =>
+        set((state) => ({
+          settings: { ...state.settings, streamPersistThrottleMs: value },
+        })),
+      setStreamMarkdownUpdateIntervalMs: (value) =>
+        set((state) => ({
+          settings: { ...state.settings, streamMarkdownUpdateIntervalMs: value },
+        })),
       setCloudSyncEnabled: (value) =>
         set((state) => ({
           settings: { ...state.settings, cloudSyncEnabled: value },
@@ -124,6 +145,8 @@ export const useSettingsStore = create<SettingsState>()(
         const persisted = persistedState as Partial<SettingsState> | undefined
 
         const persistedSettings = persisted?.settings
+        const persistedSettingsRecord = asRecord(persistedSettings)
+        const persistedPresets = asRecord(persistedSettingsRecord?.systemPromptPresets)
         const mergedSettings: AetherSettings = {
           locale:
             persistedSettings?.locale === "vi" || persistedSettings?.locale === "en"
@@ -146,6 +169,18 @@ export const useSettingsStore = create<SettingsState>()(
             typeof persistedSettings?.maxOutputTokens === "number" && persistedSettings.maxOutputTokens >= 0
               ? persistedSettings.maxOutputTokens
               : currentState.settings.maxOutputTokens,
+          streamPersistThrottleMs:
+            typeof persistedSettings?.streamPersistThrottleMs === "number" &&
+            Number.isFinite(persistedSettings.streamPersistThrottleMs) &&
+            persistedSettings.streamPersistThrottleMs >= 200
+              ? Math.floor(persistedSettings.streamPersistThrottleMs)
+              : currentState.settings.streamPersistThrottleMs,
+          streamMarkdownUpdateIntervalMs:
+            persistedSettings?.streamMarkdownUpdateIntervalMs === 100 ||
+            persistedSettings?.streamMarkdownUpdateIntervalMs === 180 ||
+            persistedSettings?.streamMarkdownUpdateIntervalMs === 300
+              ? persistedSettings.streamMarkdownUpdateIntervalMs
+              : currentState.settings.streamMarkdownUpdateIntervalMs,
           cloudSyncEnabled:
             typeof persistedSettings?.cloudSyncEnabled === "boolean"
               ? persistedSettings.cloudSyncEnabled
@@ -161,16 +196,16 @@ export const useSettingsStore = create<SettingsState>()(
 
           systemPromptPresets: {
             default:
-              typeof (persistedSettings as any)?.systemPromptPresets?.default === "string"
-                ? (persistedSettings as any).systemPromptPresets.default
+              typeof persistedPresets?.default === "string"
+                ? persistedPresets.default
                 : currentState.settings.systemPromptPresets.default,
             concise:
-              typeof (persistedSettings as any)?.systemPromptPresets?.concise === "string"
-                ? (persistedSettings as any).systemPromptPresets.concise
+              typeof persistedPresets?.concise === "string"
+                ? persistedPresets.concise
                 : currentState.settings.systemPromptPresets.concise,
             code:
-              typeof (persistedSettings as any)?.systemPromptPresets?.code === "string"
-                ? (persistedSettings as any).systemPromptPresets.code
+              typeof persistedPresets?.code === "string"
+                ? persistedPresets.code
                 : currentState.settings.systemPromptPresets.code,
           },
         }

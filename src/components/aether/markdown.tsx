@@ -16,12 +16,35 @@ import { useTheme } from "next-themes"
 import { Button } from "@/components/ui/button"
 import { Copy, Check } from "lucide-react"
 
-function remarkHighlightEquals() {
-  return (tree: any) => {
-    function walk(node: any) {
-      if (!node || typeof node !== "object") return
+type MarkdownAstNode = {
+  type?: string
+  value?: string
+  children?: MarkdownAstNode[]
+  data?: {
+    hName?: string
+  }
+}
 
-      const children: any[] | undefined = Array.isArray(node.children) ? node.children : undefined
+function asAstNode(value: unknown): MarkdownAstNode | null {
+  if (!value || typeof value !== "object") return null
+  return value as MarkdownAstNode
+}
+
+function getChildren(node: MarkdownAstNode): MarkdownAstNode[] | undefined {
+  return Array.isArray(node.children) ? node.children : undefined
+}
+
+function isTextNode(node: MarkdownAstNode | undefined): node is MarkdownAstNode & { type: "text"; value: string } {
+  return node?.type === "text" && typeof node.value === "string"
+}
+
+function remarkHighlightEquals() {
+  return (tree: unknown) => {
+    function walk(nodeLike: unknown) {
+      const node = asAstNode(nodeLike)
+      if (!node) return
+
+      const children = getChildren(node)
       if (!children) return
 
       for (let i = 0; i < children.length; i += 1) {
@@ -30,11 +53,11 @@ function remarkHighlightEquals() {
         // Skip code blocks / inline code.
         if (child?.type === "code" || child?.type === "inlineCode") continue
 
-        if (child?.type === "text" && typeof child.value === "string") {
+        if (isTextNode(child)) {
           const value: string = child.value
           if (!value.includes("==")) continue
 
-          const parts: any[] = []
+          const parts: MarkdownAstNode[] = []
           let pos = 0
 
           while (pos < value.length) {
@@ -86,15 +109,15 @@ function remarkHighlightEquals() {
 }
 
 function remarkSupSub() {
-  return (tree: any) => {
+  return (tree: unknown) => {
     function splitDelimitedText(args: {
       value: string
       open: string
       close: string
       tag: "sup" | "sub"
-    }): any[] {
+    }): MarkdownAstNode[] {
       const { value, open, close, tag } = args
-      const parts: any[] = []
+      const parts: MarkdownAstNode[] = []
       let pos = 0
 
       while (pos < value.length) {
@@ -146,26 +169,32 @@ function remarkSupSub() {
       return parts
     }
 
-    function walk(node: any) {
-      if (!node || typeof node !== "object") return
-      const children: any[] | undefined = Array.isArray(node.children) ? node.children : undefined
+    function walk(nodeLike: unknown) {
+      const node = asAstNode(nodeLike)
+      if (!node) return
+      const children = getChildren(node)
       if (!children) return
 
       for (let i = 0; i < children.length; i += 1) {
         const child = children[i]
         if (child?.type === "code" || child?.type === "inlineCode") continue
 
-        if (child?.type === "text" && typeof child.value === "string") {
+        if (isTextNode(child)) {
           const value: string = child.value
           if (!value.includes("^") && !value.includes("~")) continue
 
           // Apply ^...^ first, then ~...~.
-          let parts: any[] = [{ type: "text", value }]
+          let parts: MarkdownAstNode[] = [{ type: "text", value }]
 
-          const apply = (current: any[], open: string, close: string, tag: "sup" | "sub") => {
-            const next: any[] = []
+          const apply = (
+            current: MarkdownAstNode[],
+            open: string,
+            close: string,
+            tag: "sup" | "sub"
+          ): MarkdownAstNode[] => {
+            const next: MarkdownAstNode[] = []
             for (const p of current) {
-              if (p?.type === "text" && typeof p.value === "string") {
+              if (isTextNode(p)) {
                 next.push(
                   ...splitDelimitedText({ value: p.value, open, close, tag })
                 )
@@ -180,7 +209,7 @@ function remarkSupSub() {
           parts = apply(parts, "~", "~", "sub")
 
           // Only replace if we actually created tagged nodes.
-          if (parts.some((p) => p?.data?.hName === "sup" || p?.data?.hName === "sub")) {
+          if (parts.some((p) => p.data?.hName === "sup" || p.data?.hName === "sub")) {
             children.splice(i, 1, ...parts)
             i += parts.length - 1
             continue
@@ -197,15 +226,16 @@ function remarkSupSub() {
 
 function remarkMathBackslashDelimiters() {
   // Convert \( ... \) and \[ ... \] to $...$ / $$...$$ so remark-math can parse it.
-  return (tree: any) => {
-    function walk(node: any) {
-      if (!node || typeof node !== "object") return
-      const children: any[] | undefined = Array.isArray(node.children) ? node.children : undefined
+  return (tree: unknown) => {
+    function walk(nodeLike: unknown) {
+      const node = asAstNode(nodeLike)
+      if (!node) return
+      const children = getChildren(node)
       if (!children) return
 
       for (const child of children) {
         if (child?.type === "code" || child?.type === "inlineCode") continue
-        if (child?.type === "text" && typeof child.value === "string") {
+        if (isTextNode(child)) {
           child.value = child.value
             .replace(/\\\(([^]*?)\\\)/g, (_match: string, inner: string) => `$${inner}$`)
             .replace(/\\\[([^]*?)\\\]/g, (_match: string, inner: string) => `$$${inner}$$`)
@@ -226,7 +256,7 @@ function CodeBlock({
 }: {
   className?: string
   children: string
-  style: any
+  style: Record<string, React.CSSProperties>
 }) {
   const t = useTranslations("chat")
 

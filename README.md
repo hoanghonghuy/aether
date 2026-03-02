@@ -1,36 +1,89 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Aether
 
-## Getting Started
+Aether is a Next.js chat UI for connecting to an OpenAI-compatible proxy endpoint.
 
-First, run the development server:
+## Requirements
+
+- Node.js 20+
+- npm 10+
+
+## Run locally
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Environment variables
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Set these in your deployment platform (or local `.env.local` if needed):
 
-## Learn More
+You can start by copying `.env.example` to `.env.local`.
 
-To learn more about Next.js, take a look at the following resources:
+- `AETHER_PROXY_ALLOWLIST` (optional, recommended): comma-separated list of allowed proxy hostnames.
+- `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (recommended in production): enable server-side rate limiting for API routes.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Example:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```env
+AETHER_PROXY_ALLOWLIST=hoanghonghuy-proxy-api.hf.space,api.openai.com
+```
+
+## Proxy URL security behavior
+
+Server routes validate `proxyBaseUrl` before proxying:
+
+- Only `http` / `https` protocols are accepted.
+- Invalid URLs are rejected.
+- Private/loopback hosts are blocked by default (for example `localhost`, `127.0.0.1`, `192.168.x.x`).
+- If `AETHER_PROXY_ALLOWLIST` is set, only hosts in that allowlist are accepted.
+
+This validation is applied in both API routes:
+
+- `/api/chat`
+- `/api/models`
+
+## API rate limiting
+
+Basic server-side rate limits are applied per client IP:
+
+- `/api/chat`: 20 requests / 5 minutes
+- `/api/models`: 60 requests / 5 minutes
+
+Implementation uses Upstash Redis on Vercel. If Upstash env vars are missing, rate limiting is skipped.
+
+429 responses include:
+
+- `Retry-After` header
+- `retryAfterSeconds` in JSON body
 
 ## Deploy on Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Configure allowlist in Vercel to keep proxy routing locked down:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Open your project in Vercel.
+2. Go to **Settings** → **Environment Variables**.
+3. Add key `AETHER_PROXY_ALLOWLIST`.
+4. Add keys `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`.
+5. Set allowlist value to comma-separated hostnames (no protocol), for example:
+
+```env
+hoanghonghuy-proxy-api.hf.space,api.openai.com
+```
+
+6. Select environments where env vars should apply (`Production`, `Preview`, `Development`).
+7. Redeploy after saving env vars.
+
+Notes:
+
+- Use hostnames only (do not include `https://` or paths).
+- If you want different policies per environment, set different values for each environment in Vercel.
+
+## Quality checks
+
+```bash
+npm run lint
+npm run build
+```

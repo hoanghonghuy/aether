@@ -23,6 +23,7 @@ export function AppShell() {
 
   const { chats, activeChatId, newChat, setActiveChatId, hasHydrated } = useChatStore()
   const locale = useSettingsStore((s) => s.settings.locale)
+  const [mobileSidebarOpen, setMobileSidebarOpen] = React.useState(false)
 
   React.useEffect(() => {
     if (typeof document === "undefined") return
@@ -63,7 +64,7 @@ export function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-12 items-center justify-between border-b px-3 md:hidden">
-          <Sheet>
+          <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" aria-label={tMobile("openSidebar")}>
                 <Menu />
@@ -73,7 +74,11 @@ export function AppShell() {
               <SheetHeader className="sr-only">
                 <SheetTitle>{tMobile("sidebarTitle")}</SheetTitle>
               </SheetHeader>
-              <Sidebar className="h-dvh w-full" />
+              <Sidebar
+                className="h-dvh w-full"
+                onOpenChat={() => setMobileSidebarOpen(false)}
+                onCreateChat={() => setMobileSidebarOpen(false)}
+              />
             </SheetContent>
           </Sheet>
 

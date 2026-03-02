@@ -26,7 +26,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -119,6 +118,14 @@ function messageText(message: UIMessage): string {
     .filter((p) => p.type === "text")
     .map((p) => p.text)
     .join("")
+}
+
+function persistenceSignature(messages: UIMessage[]): string {
+  const last = messages[messages.length - 1]
+  const lastId = last?.id ?? ""
+  const lastRole = last?.role ?? ""
+  const lastTextLen = last ? messageText(last).length : 0
+  return `${messages.length}|${lastId}|${lastRole}|${lastTextLen}`
 }
 
 function estimateTokensFromText(text: string): number {
@@ -240,9 +247,11 @@ async function readTextFile(file: File, maxChars: number): Promise<AttachedText>
 function MessageBubble({
   message,
   renderPlainText,
+  streamUpdateIntervalMs,
 }: {
   message: UIMessage
   renderPlainText: boolean
+  streamUpdateIntervalMs: 100 | 180 | 300
 }) {
   const t = useTranslations("chat")
 
@@ -255,6 +264,53 @@ function MessageBubble({
   }, [isUser, raw, renderPlainText])
   const [copied, setCopied] = React.useState(false)
   const [openThinking, setOpenThinking] = React.useState(false)
+  const [streamPreview, setStreamPreview] = React.useState("")
+  const streamPreviewTimerRef = React.useRef<number | null>(null)
+  const lastPreviewAtRef = React.useRef(0)
+  const latestAnswerRef = React.useRef("")
+
+  React.useEffect(() => {
+    if (!renderPlainText) {
+      if (streamPreviewTimerRef.current != null) {
+        window.clearTimeout(streamPreviewTimerRef.current)
+        streamPreviewTimerRef.current = null
+      }
+      lastPreviewAtRef.current = 0
+      latestAnswerRef.current = ""
+      setStreamPreview("")
+      return
+    }
+
+    latestAnswerRef.current = answer
+
+    const throttleMs = streamUpdateIntervalMs
+    const now = Date.now()
+    const elapsed = now - lastPreviewAtRef.current
+
+    if (elapsed >= throttleMs) {
+      setStreamPreview(answer)
+      lastPreviewAtRef.current = now
+      return
+    }
+
+    if (streamPreviewTimerRef.current == null) {
+      const remaining = throttleMs - elapsed
+      streamPreviewTimerRef.current = window.setTimeout(() => {
+        streamPreviewTimerRef.current = null
+        setStreamPreview(latestAnswerRef.current)
+        lastPreviewAtRef.current = Date.now()
+      }, remaining)
+    }
+  }, [answer, renderPlainText, streamUpdateIntervalMs])
+
+  React.useEffect(() => {
+    return () => {
+      if (streamPreviewTimerRef.current != null) {
+        window.clearTimeout(streamPreviewTimerRef.current)
+        streamPreviewTimerRef.current = null
+      }
+    }
+  }, [])
 
   return (
     <div
@@ -301,7 +357,15 @@ function MessageBubble({
         {isUser ? (
           <div className="whitespace-pre-wrap">{answer}</div>
         ) : renderPlainText ? (
-          <div className="whitespace-pre-wrap">{answer}</div>
+          streamPreview.trim().length > 0 ? (
+            <Markdown content={streamPreview} />
+          ) : (
+            <div className="inline-flex items-center gap-1 text-muted-foreground" aria-label={t("typing")}>
+              <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:-0.2s]" />
+              <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:-0.1s]" />
+              <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/60" />
+            </div>
+          )
         ) : (
           <div className="space-y-3">
             {thinking ? (
@@ -349,6 +413,7 @@ const MessagesPane = React.memo(function MessagesPane({
   messages,
   status,
   error,
+  streamUpdateIntervalMs,
   lastAssistantId,
   lastAssistantFinishReason,
   timings,
@@ -359,6 +424,7 @@ const MessagesPane = React.memo(function MessagesPane({
   messages: UIMessage[]
   status: string
   error: Error | undefined
+  streamUpdateIntervalMs: 100 | 180 | 300
   lastAssistantId: string | null
   lastAssistantFinishReason: string | null
   timings: Record<string, number>
@@ -383,6 +449,7 @@ const MessagesPane = React.memo(function MessagesPane({
           <div key={m.id} className="space-y-1">
             <MemoMessageBubble
               message={m}
+              streamUpdateIntervalMs={streamUpdateIntervalMs}
               renderPlainText={
                 m.role === "assistant" && streamingLatestAssistantId != null && m.id === streamingLatestAssistantId
               }
@@ -412,7 +479,8 @@ const MessagesPane = React.memo(function MessagesPane({
             </div>
 
             <div className="max-w-[min(720px,100%)] rounded-2xl bg-muted px-4 py-3 text-sm text-foreground shadow-sm">
-              <span className="inline-flex items-center gap-1" aria-label="Typing">
+              <span className="sr-only">{t("typing")}</span>
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
                 <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:-0.2s]" />
                 <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:-0.1s]" />
                 <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/60" />
@@ -640,28 +708,88 @@ export function ChatPanel() {
     setMessages,
   } = useChat({ chat })
 
+  const persistTimeoutRef = React.useRef<number | null>(null)
+  const latestMessagesRef = React.useRef<UIMessage[]>(messages)
+  const lastPersistAtRef = React.useRef(0)
+  const lastPersistSignatureRef = React.useRef("")
+
+  const persistMessages = React.useCallback(
+    (nextMessages: UIMessage[]) => {
+      const nextSignature = persistenceSignature(nextMessages)
+      if (nextSignature === lastPersistSignatureRef.current) return
+
+      upsertActiveChatMessages(nextMessages)
+      lastPersistSignatureRef.current = nextSignature
+      lastPersistAtRef.current = Date.now()
+    },
+    [upsertActiveChatMessages]
+  )
+
   React.useEffect(() => {
-    // Persisting the full chat on every streaming token update is expensive
-    // (large JSON + localStorage writes). Throttle during streaming.
-    let timeoutId: number | null = null
+    latestMessagesRef.current = messages
+
+    if (persistTimeoutRef.current != null) {
+      window.clearTimeout(persistTimeoutRef.current)
+      persistTimeoutRef.current = null
+    }
 
     if (status === "streaming" || status === "submitted") {
-      timeoutId = window.setTimeout(() => {
-        upsertActiveChatMessages(messages)
-      }, 400)
+      // For weak devices, reduce localStorage pressure during long streams
+      // by persisting at a coarser cadence and always flush on completion.
+      const configured = settings.streamPersistThrottleMs
+      const throttleMs =
+        typeof configured === "number" && Number.isFinite(configured)
+          ? Math.max(200, Math.floor(configured))
+          : 1200
+      const elapsed = Date.now() - lastPersistAtRef.current
+
+      if (elapsed >= throttleMs) {
+        persistMessages(messages)
+      } else {
+        persistTimeoutRef.current = window.setTimeout(() => {
+          persistTimeoutRef.current = null
+          persistMessages(latestMessagesRef.current)
+        }, throttleMs - elapsed)
+      }
     } else {
-      upsertActiveChatMessages(messages)
+      // Always flush latest snapshot once the stream settles.
+      persistMessages(messages)
     }
 
     return () => {
-      if (timeoutId != null) window.clearTimeout(timeoutId)
+      if (persistTimeoutRef.current != null) {
+        window.clearTimeout(persistTimeoutRef.current)
+        persistTimeoutRef.current = null
+      }
     }
-  }, [messages, status, upsertActiveChatMessages])
+  }, [messages, persistMessages, settings.streamPersistThrottleMs, status])
 
   const listRef = React.useRef<HTMLDivElement | null>(null)
+  const stickToBottomRef = React.useRef(true)
+
   React.useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
-  }, [messages.length, status])
+    const el = listRef.current
+    if (!el) return
+
+    const threshold = 96
+    const updateStickiness = () => {
+      const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+      stickToBottomRef.current = distanceToBottom <= threshold
+    }
+
+    updateStickiness()
+    el.addEventListener("scroll", updateStickiness, { passive: true })
+    return () => {
+      el.removeEventListener("scroll", updateStickiness)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    const el = listRef.current
+    if (!el) return
+    if (!stickToBottomRef.current) return
+    el.scrollTo({ top: el.scrollHeight })
+  }, [messages])
 
   const handleRetry = React.useCallback(() => {
     void (async () => {
@@ -937,6 +1065,7 @@ export function ChatPanel() {
         messages={messages}
         status={status}
         error={error}
+        streamUpdateIntervalMs={settings.streamMarkdownUpdateIntervalMs}
         lastAssistantId={lastAssistantId}
         lastAssistantFinishReason={lastAssistantFinishReason}
         timings={timings}

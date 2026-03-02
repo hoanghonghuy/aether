@@ -40,6 +40,11 @@ type ChatState = {
   importChatsJson: (jsonText: string) => { imported: number }
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object") return null
+  return value as Record<string, unknown>
+}
+
 function createId() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID()
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`
@@ -204,12 +209,14 @@ export const useChatStore = create<ChatState>()(
       },
 
       importChatsJson: (jsonText) => {
-        const parsed = JSON.parse(jsonText) as any
-        const incomingChats = Array.isArray(parsed?.chats) ? parsed.chats : []
+        const parsed = JSON.parse(jsonText) as unknown
+        const root = asRecord(parsed)
+        const incomingChats = Array.isArray(root?.chats) ? root.chats : []
 
         const normalized: ChatSession[] = incomingChats
-          .map((c: any) => {
-            if (!c || typeof c !== "object") return null
+          .map((raw) => {
+            const c = asRecord(raw)
+            if (!c) return null
             if (typeof c.id !== "string" || !c.id) return null
             return {
               id: c.id,

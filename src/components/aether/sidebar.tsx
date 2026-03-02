@@ -27,7 +27,7 @@ import { SettingsDialog } from "@/components/aether/settings-dialog"
 import { DeleteChatAlert, RenameChatDialog } from "@/components/aether/chat-actions"
 import { cn } from "@/lib/utils"
 
-function groupLabel(createdAt: number): "today" | "yesterday" | "last7Days" {
+function groupLabel(createdAt: number): "today" | "yesterday" | "last7Days" | "older" {
   const now = new Date()
   const d = new Date(createdAt)
 
@@ -39,10 +39,19 @@ function groupLabel(createdAt: number): "today" | "yesterday" | "last7Days" {
 
   if (diffDays === 0) return "today"
   if (diffDays === 1) return "yesterday"
-  return "last7Days"
+  if (diffDays <= 7) return "last7Days"
+  return "older"
 }
 
-export function Sidebar({ className }: { className?: string }) {
+export function Sidebar({
+  className,
+  onOpenChat,
+  onCreateChat,
+}: {
+  className?: string
+  onOpenChat?: () => void
+  onCreateChat?: () => void
+}) {
   const t = useTranslations("sidebar")
 
   const {
@@ -57,30 +66,41 @@ export function Sidebar({ className }: { className?: string }) {
   } = useChatStore()
 
   const [query, setQuery] = React.useState("")
+  const normalizedQuery = query.trim().toLowerCase()
 
-  const filteredChats = React.useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return chats
+  const searchTextByChatId = React.useMemo(() => {
+    if (!normalizedQuery) return new Map<string, string>()
 
-    return chats.filter((c) => {
-      if (c.title.toLowerCase().includes(q)) return true
-      const text = c.messages
-        .flatMap((m) =>
-          m.parts
-            .filter((p) => p.type === "text")
-            .map((p) => p.text)
+    const map = new Map<string, string>()
+
+    for (const chat of chats) {
+      const messageText = chat.messages
+        .flatMap((message) =>
+          message.parts
+            .filter((part) => part.type === "text")
+            .map((part) => part.text)
         )
         .join(" ")
-        .toLowerCase()
-      return text.includes(q)
-    })
-  }, [chats, query])
+      map.set(chat.id, `${chat.title} ${messageText}`.toLowerCase())
+    }
+
+    return map
+  }, [chats, normalizedQuery])
+
+  const filteredChats = React.useMemo(() => {
+    if (!normalizedQuery) return chats
+
+    return chats.filter((chat) =>
+      (searchTextByChatId.get(chat.id) ?? "").includes(normalizedQuery)
+    )
+  }, [chats, normalizedQuery, searchTextByChatId])
 
   const grouped = React.useMemo(() => {
     const buckets: Record<string, typeof chats> = {
       today: [],
       yesterday: [],
       last7Days: [],
+      older: [],
     }
 
     for (const chat of filteredChats) {
@@ -122,7 +142,10 @@ export function Sidebar({ className }: { className?: string }) {
             type="button"
             size="sm"
             className="gap-2"
-            onClick={() => newChat()}
+            onClick={() => {
+              newChat()
+              onCreateChat?.()
+            }}
           >
             <Plus />
             {t("newChat")}
@@ -133,7 +156,10 @@ export function Sidebar({ className }: { className?: string }) {
             variant="ghost"
             size="icon"
             className="h-9 w-9"
-            onClick={() => newChat()}
+            onClick={() => {
+              newChat()
+              onCreateChat?.()
+            }}
             aria-label={t("newChatAria")}
           >
             <Plus />
@@ -155,13 +181,13 @@ export function Sidebar({ className }: { className?: string }) {
 
       <ScrollArea className="flex-1">
         <div className={cn("p-2", sidebarCollapsed && "px-2")}>
-          {!sidebarCollapsed && query.trim() ? (
+          {!sidebarCollapsed && normalizedQuery ? (
             <div className="mb-2 px-2 text-xs font-medium text-muted-foreground">
               {t("results")}
             </div>
           ) : null}
 
-          {(["today", "yesterday", "last7Days"] as const).map((label) => {
+          {(["today", "yesterday", "last7Days", "older"] as const).map((label) => {
             const items = grouped[label]
             if (!items.length) return null
 
@@ -194,7 +220,10 @@ export function Sidebar({ className }: { className?: string }) {
                               ? "h-10 w-full justify-center"
                               : "h-9 flex-1 justify-start gap-2"
                           )}
-                          onClick={() => setActiveChatId(chat.id)}
+                          onClick={() => {
+                            setActiveChatId(chat.id)
+                            onOpenChat?.()
+                          }}
                         >
                           <MessageSquare />
                           {!sidebarCollapsed ? (
