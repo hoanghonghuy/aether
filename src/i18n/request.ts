@@ -1,7 +1,9 @@
 import { getRequestConfig } from "next-intl/server"
+import { cookies } from "next/headers"
 
-export default getRequestConfig(async ({ requestLocale }) => {
-  const requested = (await requestLocale) ?? "en"
+export default getRequestConfig(async () => {
+  const cookieStore = await cookies()
+  const requested = cookieStore.get("NEXT_LOCALE")?.value ?? "en"
   const locale = requested === "vi" ? "vi" : "en"
 
   const messages =

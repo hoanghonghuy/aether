@@ -1,10 +1,10 @@
-import createMiddleware from "next-intl/middleware"
+import { NextResponse } from "next/server"
+import type { NextRequest } from "next/server"
 
-export default createMiddleware({
-  locales: ["en", "vi"],
-  defaultLocale: "en",
-  localePrefix: "never",
-})
+export default function middleware(_request: NextRequest) {
+  void _request
+  return NextResponse.next()
+}
 
 export const config = {
   matcher: ["/((?!api|_next|.*\\..*).*)"],
