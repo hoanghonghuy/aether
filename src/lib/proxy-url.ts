@@ -45,7 +45,18 @@ function allowlistFromEnv(): string[] {
   const raw = process.env.AETHER_PROXY_ALLOWLIST ?? ""
   return raw
     .split(",")
-    .map((part) => part.trim().toLowerCase())
+    .map((part) => part.trim())
+    .map((part) => {
+      if (!part) return ""
+
+      // Accept either plain hostnames or full URLs in env values.
+      const withProtocol = /^https?:\/\//i.test(part) ? part : `https://${part}`
+      try {
+        return new URL(withProtocol).hostname.toLowerCase()
+      } catch {
+        return part.toLowerCase()
+      }
+    })
     .filter((part) => part.length > 0)
 }
 

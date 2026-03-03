@@ -78,7 +78,7 @@ hoanghonghuy-proxy-api.hf.space,api.openai.com
 
 Notes:
 
-- Use hostnames only (do not include `https://` or paths).
+- Hostnames are recommended. Full URLs are also accepted and normalized to hostname.
 - If you want different policies per environment, set different values for each environment in Vercel.
 
 ## Quality checks
