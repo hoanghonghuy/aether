@@ -628,6 +628,7 @@ export function ChatPanel() {
   const [modelsStatus, setModelsStatus] = React.useState<
     "idle" | "loading" | "ready" | "error"
   >("idle")
+  const [modelsError, setModelsError] = React.useState<string | null>(null)
 
   const activeChat = React.useMemo(
     () => chats.find((c) => c.id === activeChatId) ?? null,
@@ -658,6 +659,7 @@ export function ChatPanel() {
     if (!baseUrl || !settings.proxyApiKey) {
       setAvailableModels(MODEL_OPTIONS)
       setModelsStatus("idle")
+      setModelsError(null)
       return
     }
 
@@ -665,6 +667,7 @@ export function ChatPanel() {
 
     ;(async () => {
       setModelsStatus("loading")
+      setModelsError(null)
 
       try {
         const res = await fetch("/api/models", {
@@ -676,7 +679,18 @@ export function ChatPanel() {
           }),
         })
 
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        if (!res.ok) {
+          const errorPayload = (await res.json().catch(() => null)) as
+            | null
+            | { error?: string; detail?: string; status?: number }
+
+          const detail =
+            (typeof errorPayload?.error === "string" && errorPayload.error) ||
+            (typeof errorPayload?.detail === "string" && errorPayload.detail) ||
+            `HTTP ${res.status}`
+
+          throw new Error(detail)
+        }
 
         const data = (await res.json()) as {
           models?: Array<{ id: string; label: string; contextLength?: number; maxOutputTokens?: number }>
@@ -688,11 +702,14 @@ export function ChatPanel() {
         setAvailableModels(models.length ? models : MODEL_OPTIONS)
         setAvailableModelIds((models.length ? models : MODEL_OPTIONS).map((m) => m.id))
         setModelsStatus("ready")
-      } catch {
+        setModelsError(null)
+      } catch (err) {
         if (cancelled) return
         setAvailableModels(MODEL_OPTIONS)
         setAvailableModelIds(MODEL_OPTIONS.map((m) => m.id))
         setModelsStatus("error")
+        const message = err instanceof Error ? err.message : "Failed to load models"
+        setModelsError(message)
       }
     })()
 
@@ -1118,6 +1135,12 @@ export function ChatPanel() {
           ) : modelsStatus === "error" ? (
             <div className="hidden text-xs text-muted-foreground md:block">
               {t("usingFallbackModels")}
+            </div>
+          ) : null}
+
+          {modelsStatus === "error" && modelsError ? (
+            <div className="hidden max-w-[420px] truncate text-xs text-destructive md:block" title={modelsError}>
+              {modelsError}
             </div>
           ) : null}
 
