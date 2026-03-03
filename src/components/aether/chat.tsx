@@ -56,8 +56,6 @@ import {
 } from "@/components/ui/collapsible"
 
 function extractThinking(raw: string): { answer: string; thinking: string | null } {
-  // Heuristic for malformed outputs: if the model emits a closing tag without
-  // an opening tag, treat the prefix as thinking.
   const closingOnlyIdx = raw.toLowerCase().indexOf("</think>")
   if (closingOnlyIdx !== -1 && raw.toLowerCase().indexOf("<think") === -1) {
     const thinking = raw.slice(0, closingOnlyIdx).trim()
@@ -80,7 +78,6 @@ function extractThinking(raw: string): { answer: string; thinking: string | null
     return { answer, thinking: matches.join("\n\n") }
   }
 
-  // Fallback: some models prefix with "Thinking:" / "Reasoning:" blocks.
   const simple = /^(?:\s*(?:thinking|reasoning)\s*:\s*)([\s\S]*?)(?:\n\n|$)([\s\S]*)$/i
   const sm = raw.match(simple)
   if (sm) {
@@ -93,8 +90,6 @@ function extractThinking(raw: string): { answer: string; thinking: string | null
 }
 
 function stripThinkingFromText(raw: string): string {
-  // Used for streaming mode to avoid showing raw <think> blocks,
-  // while still keeping rendering cheap (no markdown parsing).
   const lower = raw.toLowerCase()
   const closingOnlyIdx = lower.indexOf("</think>")
   if (closingOnlyIdx !== -1 && lower.indexOf("<think") === -1) {
@@ -105,7 +100,6 @@ function stripThinkingFromText(raw: string): string {
   const re = /<think>[\s\S]*?<\/think>/gi
   const withoutTags = raw.replace(re, "").trim()
 
-  // Fallback: some models prefix with "Thinking:" / "Reasoning:" blocks.
   const simple = /^(?:\s*(?:thinking|reasoning)\s*:\s*)([\s\S]*?)(?:\n\n|$)([\s\S]*)$/i
   const sm = withoutTags.match(simple)
   if (sm) {
@@ -139,8 +133,6 @@ function persistenceSignature(messages: UIMessage[]): string {
 }
 
 function estimateTokensFromText(text: string): number {
-  // Cross-provider approximation; used only for client-side trimming.
-  // Rough heuristic: ~4 chars/token for English-like text.
   return Math.ceil(text.length / 4)
 }
 
@@ -161,7 +153,6 @@ function trimMessagesToApproxContextLimit(args: {
     const text = messageText(m)
     const cost = estimateTokensFromText(text)
 
-    // Always keep the most recent message.
     if (kept.length === 0) {
       kept.push(m)
       used += cost
@@ -182,8 +173,6 @@ function defaultTokenLimitsForModel(modelId: string): {
 } {
   const id = (modelId ?? "").toLowerCase()
 
-  // NOTE: These are best-effort fallbacks used when the proxy does not return
-  // per-model metadata. They are not guaranteed; users can override in Settings.
   if (id.startsWith("claude-")) return { maxContextTokens: 200_000, maxOutputTokens: 4_096 }
   if (id.startsWith("gpt-")) return { maxContextTokens: 400_000, maxOutputTokens: 4_096 }
   if (id.startsWith("gemini-")) return { maxContextTokens: 1_000_000, maxOutputTokens: 8_192 }
@@ -226,12 +215,10 @@ function transcriptMarkdown(
     parts.push("")
 
     if (m.role === "user" || m.role === "system") {
-      // Keep user/system content exact and prevent accidental markdown formatting.
       parts.push("```text")
       parts.push(text)
       parts.push("```")
     } else {
-      // Assistant content is already markdown.
       parts.push(text)
     }
 
@@ -337,7 +324,6 @@ function MessageBubble({
 
       <div
         className={cn(
-          // Reserve space for the top-right copy button so text doesn't render underneath it.
           "group relative max-w-[min(720px,100%)] rounded-2xl py-3 pl-4 pr-12 text-sm shadow-sm",
           isUser
             ? "bg-primary text-primary-foreground"
@@ -620,7 +606,12 @@ export function ChatPanel() {
     setAvailableModelIds,
   } = useChatStore()
 
-  const { settings, setMaxContextTokens, setMaxOutputTokens } = useSettingsStore()
+  const {
+    settings,
+    hasHydrated: settingsHydrated,
+    setMaxContextTokens,
+    setMaxOutputTokens,
+  } = useSettingsStore()
 
   const [availableModels, setAvailableModels] = React.useState<ModelOption[]>(
     MODEL_OPTIONS
@@ -654,8 +645,12 @@ export function ChatPanel() {
   ])
 
   React.useEffect(() => {
+    if (!settingsHydrated) return
+
     const baseUrl = normalizeBaseUrl(settings.proxyBaseUrl)
-    if (!baseUrl || !settings.proxyApiKey) {
+    const apiKey = settings.proxyApiKey.trim()
+
+    if (!baseUrl || !apiKey) {
       setAvailableModels(MODEL_OPTIONS)
       setModelsStatus("idle")
       return
@@ -671,8 +666,8 @@ export function ChatPanel() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            proxyBaseUrl: settings.proxyBaseUrl,
-            proxyApiKey: settings.proxyApiKey,
+            proxyBaseUrl: baseUrl,
+            proxyApiKey: apiKey,
           }),
         })
 
@@ -699,10 +694,8 @@ export function ChatPanel() {
     return () => {
       cancelled = true
     }
-  }, [setAvailableModelIds, settings.proxyApiKey, settings.proxyBaseUrl])
+  }, [setAvailableModelIds, settings.proxyApiKey, settings.proxyBaseUrl, settingsHydrated])
 
-  // If the provider returns model metadata, use it to auto-fill token defaults
-  // (only when the user hasn't explicitly set them).
   React.useEffect(() => {
     if (!activeChat) return
     const current = availableModels.find((m) => m.id === activeChat.modelId)
@@ -743,15 +736,13 @@ export function ChatPanel() {
         return {
           modelId: active?.modelId ?? "gpt-4o",
           systemPrompt: active?.systemPrompt ?? "",
-          proxyBaseUrl: settings.proxyBaseUrl,
-          proxyApiKey: settings.proxyApiKey,
+          proxyBaseUrl: normalizeBaseUrl(settings.proxyBaseUrl),
+          proxyApiKey: settings.proxyApiKey.trim(),
           maxOutputTokens: settings.maxOutputTokens ?? null,
           maxContextTokens: settings.maxContextTokens ?? null,
         }
       },
       prepareSendMessagesRequest: async ({ messages, body }) => {
-        // Convert UI messages to ModelMessages on the client so the server route
-        // can focus on proxying.
         const { settings } = useSettingsStore.getState()
         const { chats, activeChatId } = useChatStore.getState()
         const active = chats.find((c) => c.id === activeChatId)
@@ -781,12 +772,10 @@ export function ChatPanel() {
       transport,
       messages: activeChat?.messages ?? [],
       onFinish: ({ message, finishReason }) => {
-        // Only track assistant finish reasons for truncation warnings.
         if (message.role !== "assistant") return
         setLastAssistantFinishReason(finishReason ?? null)
       },
     })
-    // Only recreate chat when switching sessions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChatId])
 
@@ -827,8 +816,6 @@ export function ChatPanel() {
     }
 
     if (status === "streaming" || status === "submitted") {
-      // For weak devices, reduce localStorage pressure during long streams
-      // by persisting at a coarser cadence and always flush on completion.
       const configured = settings.streamPersistThrottleMs
       const throttleMs =
         typeof configured === "number" && Number.isFinite(configured)
@@ -845,7 +832,6 @@ export function ChatPanel() {
         }, throttleMs - elapsed)
       }
     } else {
-      // Always flush latest snapshot once the stream settles.
       persistMessages(messages)
     }
 
@@ -979,7 +965,8 @@ export function ChatPanel() {
     if (!trimmed && attachments.length === 0) return
 
     const baseUrl = normalizeBaseUrl(settings.proxyBaseUrl)
-    if (!baseUrl || !settings.proxyApiKey) {
+    const apiKey = settings.proxyApiKey.trim()
+    if (!settingsHydrated || !baseUrl || !apiKey) {
       setSettingsError(t("settingsRequired"))
       return
     }
@@ -990,7 +977,6 @@ export function ChatPanel() {
       newChat()
     }
 
-    // Reset finish reason so we don't show a stale truncation warning while sending.
     setLastAssistantFinishReason(null)
 
     setInput("")
