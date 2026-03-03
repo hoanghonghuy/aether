@@ -101,13 +101,19 @@ export const useChatStore = create<ChatState>()(
 
       newChat: (initial) => {
         const { availableModelIds } = get()
+        const { settings, setLastUsedModelId } = useSettingsStore.getState()
         const id = createId()
         const now = Date.now()
         const modelId =
-          initial?.modelId ?? availableModelIds[0] ?? "gpt-4o"
+          initial?.modelId ??
+          settings.lastUsedModelId ||
+          availableModelIds[0] ||
+          "gpt-4o"
         const systemPresetId = initial?.systemPresetId ?? "default"
         const systemPrompt =
           systemPresetId === "custom" ? resolvePresetPrompt("default") : resolvePresetPrompt(systemPresetId)
+
+        setLastUsedModelId(modelId)
 
         const chat: ChatSession = {
           id,
@@ -156,6 +162,7 @@ export const useChatStore = create<ChatState>()(
       setActiveChatModelId: (modelId) => {
         const { activeChatId } = get()
         if (!activeChatId) return
+        useSettingsStore.getState().setLastUsedModelId(modelId)
         set((state) => ({
           chats: state.chats.map((c) =>
             c.id === activeChatId ? { ...c, modelId } : c

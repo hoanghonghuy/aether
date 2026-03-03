@@ -14,6 +14,7 @@ export type AetherSettings = {
   locale: "en" | "vi"
   proxyBaseUrl: string
   proxyApiKey: string
+  lastUsedModelId: string
   sendKey: "enter" | "ctrlEnter"
   // Optional limits. If null/undefined, Aether does not enforce trimming/limits.
   // maxContextTokens is an approximate client-side trimming budget.
@@ -37,6 +38,7 @@ type SettingsState = {
   setLocale: (value: "en" | "vi") => void
   setProxyBaseUrl: (value: string) => void
   setProxyApiKey: (value: string) => void
+  setLastUsedModelId: (value: string) => void
   clearProxyApiKey: () => void
   setSendKey: (value: "enter" | "ctrlEnter") => void
   setMaxContextTokens: (value: number | null) => void
@@ -59,6 +61,7 @@ const DEFAULT_SETTINGS: AetherSettings = {
   locale: "en",
   proxyBaseUrl: "",
   proxyApiKey: "",
+  lastUsedModelId: "",
   sendKey: "enter",
   maxContextTokens: null,
   maxOutputTokens: null,
@@ -89,6 +92,10 @@ export const useSettingsStore = create<SettingsState>()(
       setProxyApiKey: (value) =>
         set((state) => ({
           settings: { ...state.settings, proxyApiKey: value },
+        })),
+      setLastUsedModelId: (value) =>
+        set((state) => ({
+          settings: { ...state.settings, lastUsedModelId: value.trim() },
         })),
       clearProxyApiKey: () =>
         set((state) => ({
@@ -157,6 +164,10 @@ export const useSettingsStore = create<SettingsState>()(
             currentState.settings.proxyBaseUrl,
           proxyApiKey:
             persistedSettings?.proxyApiKey || currentState.settings.proxyApiKey,
+          lastUsedModelId:
+            typeof persistedSettings?.lastUsedModelId === "string"
+              ? persistedSettings.lastUsedModelId.trim()
+              : currentState.settings.lastUsedModelId,
           sendKey:
             persistedSettings?.sendKey === "ctrlEnter" || persistedSettings?.sendKey === "enter"
               ? persistedSettings.sendKey
