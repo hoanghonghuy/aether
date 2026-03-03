@@ -15,24 +15,20 @@ export type AetherSettings = {
   proxyBaseUrl: string
   proxyApiKey: string
   sendKey: "enter" | "ctrlEnter"
-  // Optional limits. If null/undefined, Aether does not enforce trimming/limits.
-  // maxContextTokens is an approximate client-side trimming budget.
   maxContextTokens: number | null
-  // maxOutputTokens is forwarded to the model provider (output token cap).
   maxOutputTokens: number | null
-  // Throttle duration (ms) for persisting streaming chat snapshots to local store.
   streamPersistThrottleMs: number
-  // UI update interval (ms) for progressive markdown rendering while streaming.
   streamMarkdownUpdateIntervalMs: 100 | 180 | 300
   cloudSyncEnabled: boolean
   supabaseUrl: string
   supabaseAnonKey: string
-
-  // User-editable prompt templates used by the preset dropdown.
   systemPromptPresets: EditableSystemPromptPresets
 }
 
 type SettingsState = {
+  hasHydrated: boolean
+  setHasHydrated: (value: boolean) => void
+
   settings: AetherSettings
   setLocale: (value: "en" | "vi") => void
   setProxyBaseUrl: (value: string) => void
@@ -46,7 +42,6 @@ type SettingsState = {
   setCloudSyncEnabled: (value: boolean) => void
   setSupabaseUrl: (value: string) => void
   setSupabaseAnonKey: (value: string) => void
-
   setSystemPromptPresets: (value: Partial<EditableSystemPromptPresets>) => void
 }
 
@@ -77,70 +72,49 @@ const DEFAULT_SETTINGS: AetherSettings = {
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
+      hasHydrated: false,
+      setHasHydrated: (value) => set({ hasHydrated: value }),
+
       settings: DEFAULT_SETTINGS,
       setLocale: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, locale: value },
-        })),
+        set((state) => ({ settings: { ...state.settings, locale: value } })),
       setProxyBaseUrl: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, proxyBaseUrl: value },
-        })),
+        set((state) => ({ settings: { ...state.settings, proxyBaseUrl: value } })),
       setProxyApiKey: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, proxyApiKey: value },
-        })),
+        set((state) => ({ settings: { ...state.settings, proxyApiKey: value } })),
       clearProxyApiKey: () =>
-        set((state) => ({
-          settings: { ...state.settings, proxyApiKey: "" },
-        })),
+        set((state) => ({ settings: { ...state.settings, proxyApiKey: "" } })),
       setSendKey: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, sendKey: value },
-        })),
+        set((state) => ({ settings: { ...state.settings, sendKey: value } })),
       setMaxContextTokens: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, maxContextTokens: value },
-        })),
+        set((state) => ({ settings: { ...state.settings, maxContextTokens: value } })),
       setMaxOutputTokens: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, maxOutputTokens: value },
-        })),
+        set((state) => ({ settings: { ...state.settings, maxOutputTokens: value } })),
       setStreamPersistThrottleMs: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, streamPersistThrottleMs: value },
-        })),
+        set((state) => ({ settings: { ...state.settings, streamPersistThrottleMs: value } })),
       setStreamMarkdownUpdateIntervalMs: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, streamMarkdownUpdateIntervalMs: value },
-        })),
+        set((state) => ({ settings: { ...state.settings, streamMarkdownUpdateIntervalMs: value } })),
       setCloudSyncEnabled: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, cloudSyncEnabled: value },
-        })),
+        set((state) => ({ settings: { ...state.settings, cloudSyncEnabled: value } })),
       setSupabaseUrl: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, supabaseUrl: value },
-        })),
+        set((state) => ({ settings: { ...state.settings, supabaseUrl: value } })),
       setSupabaseAnonKey: (value) =>
-        set((state) => ({
-          settings: { ...state.settings, supabaseAnonKey: value },
-        })),
-
+        set((state) => ({ settings: { ...state.settings, supabaseAnonKey: value } })),
       setSystemPromptPresets: (value) =>
         set((state) => ({
           settings: {
             ...state.settings,
-            systemPromptPresets: {
-              ...state.settings.systemPromptPresets,
-              ...value,
-            },
+            systemPromptPresets: { ...state.settings.systemPromptPresets, ...value },
           },
         })),
     }),
     {
       name: "aether:settings",
       version: 2,
+      // hasHydrated is runtime-only, do not persist it
+      partialize: (state) => ({
+        settings: state.settings,
+      }),
       merge: (persistedState, currentState) => {
         const persisted = persistedState as Partial<SettingsState> | undefined
 
@@ -193,7 +167,6 @@ export const useSettingsStore = create<SettingsState>()(
             typeof persistedSettings?.supabaseAnonKey === "string"
               ? persistedSettings.supabaseAnonKey
               : currentState.settings.supabaseAnonKey,
-
           systemPromptPresets: {
             default:
               typeof persistedPresets?.default === "string"
@@ -215,6 +188,9 @@ export const useSettingsStore = create<SettingsState>()(
           ...persisted,
           settings: mergedSettings,
         }
+      },
+      onRehydrateStorage: () => (state) => {
+        state?.setHasHydrated(true)
       },
     }
   )
