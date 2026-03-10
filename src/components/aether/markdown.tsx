@@ -14,7 +14,7 @@ import {
 } from "react-syntax-highlighter/dist/esm/styles/prism"
 import { useTheme } from "next-themes"
 import { Button } from "@/components/ui/button"
-import { Copy, Check } from "lucide-react"
+import { Copy, Check, Link as LinkIcon } from "lucide-react"
 
 type MarkdownAstNode = {
   type?: string
@@ -36,6 +36,15 @@ function getChildren(node: MarkdownAstNode): MarkdownAstNode[] | undefined {
 
 function isTextNode(node: MarkdownAstNode | undefined): node is MarkdownAstNode & { type: "text"; value: string } {
   return node?.type === "text" && typeof node.value === "string"
+}
+
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s-]/g, "") // Remove special chars
+    .replace(/[\s_-]+/g, "-") // Replace spaces/underscores with -
+    .replace(/^-+|-+$/g, "") // Remove leading/trailing dashes
 }
 
 function remarkHighlightEquals() {
@@ -388,23 +397,77 @@ export const Markdown = React.memo(function Markdown({ content }: { content: str
         ]}
         rehypePlugins={[rehypeKatex]}
         components={{
-          h1({ children }) {
-            return <h1 className="text-xl font-semibold leading-7">{children}</h1>
+          h1({ children, ...props }) {
+            const id = props.id || slugify(String(children))
+            return (
+              <h1 className="group flex items-center gap-2 text-xl font-semibold leading-7">
+                <a id={id} href={`#${id}`} className="anchor-link" />
+                {children}
+                <a href={`#${id}`} className="anchor-icon opacity-0 group-hover:opacity-100 transition-opacity" aria-label="Link to heading">
+                  <LinkIcon className="h-4 w-4" />
+                </a>
+              </h1>
+            )
           },
-          h2({ children }) {
-            return <h2 className="text-lg font-semibold leading-7">{children}</h2>
+          h2({ children, ...props }) {
+            const id = props.id || slugify(String(children))
+            return (
+              <h2 className="group flex items-center gap-2 text-lg font-semibold leading-7">
+                <a id={id} href={`#${id}`} className="anchor-link" />
+                {children}
+                <a href={`#${id}`} className="anchor-icon opacity-0 group-hover:opacity-100 transition-opacity" aria-label="Link to heading">
+                  <LinkIcon className="h-4 w-4" />
+                </a>
+              </h2>
+            )
           },
-          h3({ children }) {
-            return <h3 className="text-base font-semibold leading-7">{children}</h3>
+          h3({ children, ...props }) {
+            const id = props.id || slugify(String(children))
+            return (
+              <h3 className="group flex items-center gap-2 text-base font-semibold leading-7">
+                <a id={id} href={`#${id}`} className="anchor-link" />
+                {children}
+                <a href={`#${id}`} className="anchor-icon opacity-0 group-hover:opacity-100 transition-opacity" aria-label="Link to heading">
+                  <LinkIcon className="h-4 w-4" />
+                </a>
+              </h3>
+            )
           },
-          h4({ children }) {
-            return <h4 className="text-sm font-semibold leading-6">{children}</h4>
+          h4({ children, ...props }) {
+            const id = props.id || slugify(String(children))
+            return (
+              <h4 className="group flex items-center gap-2 text-sm font-semibold leading-6">
+                <a id={id} href={`#${id}`} className="anchor-link" />
+                {children}
+                <a href={`#${id}`} className="anchor-icon opacity-0 group-hover:opacity-100 transition-opacity" aria-label="Link to heading">
+                  <LinkIcon className="h-4 w-4" />
+                </a>
+              </h4>
+            )
           },
-          h5({ children }) {
-            return <h5 className="text-sm font-semibold leading-6">{children}</h5>
+          h5({ children, ...props }) {
+            const id = props.id || slugify(String(children))
+            return (
+              <h5 className="group flex items-center gap-2 text-sm font-semibold leading-6">
+                <a id={id} href={`#${id}`} className="anchor-link" />
+                {children}
+                <a href={`#${id}`} className="anchor-icon opacity-0 group-hover:opacity-100 transition-opacity" aria-label="Link to heading">
+                  <LinkIcon className="h-4 w-4" />
+                </a>
+              </h5>
+            )
           },
-          h6({ children }) {
-            return <h6 className="text-sm font-semibold leading-6 text-muted-foreground">{children}</h6>
+          h6({ children, ...props }) {
+            const id = props.id || slugify(String(children))
+            return (
+              <h6 className="group flex items-center gap-2 text-sm font-semibold leading-6 text-muted-foreground">
+                <a id={id} href={`#${id}`} className="anchor-link" />
+                {children}
+                <a href={`#${id}`} className="anchor-icon opacity-0 group-hover:opacity-100 transition-opacity" aria-label="Link to heading">
+                  <LinkIcon className="h-4 w-4" />
+                </a>
+              </h6>
+            )
           },
           p({ children }) {
             return <p className="text-sm leading-6">{children}</p>

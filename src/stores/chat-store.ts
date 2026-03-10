@@ -104,11 +104,10 @@ export const useChatStore = create<ChatState>()(
         const { settings, setLastUsedModelId } = useSettingsStore.getState()
         const id = createId()
         const now = Date.now()
-        const modelId =
-          initial?.modelId ??
-          settings.lastUsedModelId ||
-          availableModelIds[0] ||
-          "gpt-4o"
+        let modelId = initial?.modelId
+        if (!modelId) modelId = settings.lastUsedModelId
+        if (!modelId) modelId = availableModelIds[0]
+        if (!modelId) modelId = "gpt-4o"
         const systemPresetId = initial?.systemPresetId ?? "default"
         const systemPrompt =
           systemPresetId === "custom" ? resolvePresetPrompt("default") : resolvePresetPrompt(systemPresetId)

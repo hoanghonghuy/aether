@@ -124,4 +124,18 @@
   body {
     @apply bg-background text-foreground;
   }
+
+  /* Markdown heading anchors */
+  .anchor-link {
+    scroll-margin-top: 1rem;
+  }
+
+  .anchor-icon {
+    color: var(--muted-foreground);
+    text-decoration: none;
+  }
+
+  .anchor-icon:hover {
+    color: var(--foreground);
+  }
 }
