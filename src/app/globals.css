@@ -138,4 +138,16 @@
   .anchor-icon:hover {
     color: var(--foreground);
   }
+
+  /* Code line highlighting */
+  .code-line-highlighted {
+    background-color: rgba(255, 255, 0, 0.15);
+    border-left: 3px solid var(--primary);
+    margin-left: -3px;
+    padding-left: 3px;
+  }
+
+  .dark .code-line-highlighted {
+    background-color: rgba(255, 255, 0, 0.1);
+  }
 }

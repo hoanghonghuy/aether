@@ -258,6 +258,62 @@ function remarkMathBackslashDelimiters() {
   }
 }
 
+function parseHlLines(className?: string): number[] {
+  if (!className) return []
+
+  // Add length check to prevent ReDoS
+  if (className.length > 1000) return []
+
+  // Match {hl_lines=["1", "3-5", "7"]} or hl_lines="1 3-5"
+  // Use negated character class to prevent catastrophic backtracking
+  const braceMatch = className.match(/hl_lines\s*=\s*\[([^\]]{1,500})\]/)
+  if (braceMatch) {
+    const lines = braceMatch[1]
+      .replace(/["']/g, "")
+      .split(",")
+      .map((s) => s.trim())
+      .flatMap((s) => {
+        if (s.includes("-")) {
+          const [start, end] = s.split("-").map(Number)
+          // Limit range to prevent performance issues
+          const maxRange = 100
+          const safeEnd = Math.min(end, start + maxRange)
+          const result: number[] = []
+          for (let i = start; i <= safeEnd; i++) result.push(i)
+          return result
+        }
+        return Number(s)
+      })
+      .filter((n) => Number.isFinite(n))
+    return lines
+  }
+
+  // Match hl_lines="1 3-5" or hl_lines=1,3,5
+  // Use negated character class to prevent catastrophic backtracking
+  const simpleMatch = className.match(/hl_lines[=:]\s*([^\s,]{1,500})/)
+  if (simpleMatch) {
+    const lines = simpleMatch[1]
+      .split(/[,\s]+/)
+      .filter(Boolean)
+      .flatMap((s) => {
+        if (s.includes("-")) {
+          const [start, end] = s.split("-").map(Number)
+          // Limit range to prevent performance issues
+          const maxRange = 100
+          const safeEnd = Math.min(end, start + maxRange)
+          const result: number[] = []
+          for (let i = start; i <= safeEnd; i++) result.push(i)
+          return result
+        }
+        return Number(s)
+      })
+      .filter((n) => Number.isFinite(n))
+    return lines
+  }
+
+  return []
+}
+
 function CodeBlock({
   className,
   children,
@@ -272,6 +328,9 @@ function CodeBlock({
   const match = /language-(\w+)/.exec(className ?? "")
   const language = match?.[1]
 
+  // Parse highlight lines from className
+  const hlLines = React.useMemo(() => parseHlLines(className), [className])
+
   const [copied, setCopied] = React.useState(false)
   const code = children.replace(/\n$/, "")
 
@@ -283,7 +342,12 @@ function CodeBlock({
 
   return (
     <div className="group relative overflow-hidden rounded-lg border bg-muted">
-      <div className="absolute right-2 top-2 z-10">
+      <div className="absolute right-2 top-2 z-10 flex items-center gap-2">
+        {hlLines.length > 0 && (
+          <span className="rounded bg-muted-foreground/20 px-1.5 py-0.5 text-xs text-muted-foreground">
+            {hlLines.length} line{hlLines.length > 1 ? "s" : ""}
+          </span>
+        )}
         <Button
           type="button"
           size="icon-sm"
@@ -313,6 +377,13 @@ function CodeBlock({
           },
         }}
         wrapLongLines
+        hlLines={hlLines}
+        lineProps={(lineNumber) => {
+          const isHighlighted = hlLines.includes(lineNumber)
+          return {
+            className: isHighlighted ? "code-line-highlighted" : undefined,
+          }
+        }}
       >
         {code}
       </SyntaxHighlighter>
@@ -522,7 +593,7 @@ export const Markdown = React.memo(function Markdown({ content }: { content: str
                 href={href}
                 className="underline underline-offset-4"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
               >
                 {children}
               </a>
@@ -572,24 +643,24 @@ export const Markdown = React.memo(function Markdown({ content }: { content: str
           table({ children }) {
             return (
               <div className="w-full overflow-x-auto rounded-lg border">
-                <table className="w-full text-left text-sm">{children}</table>
+                <table className="w-full min-w-[400px] text-left text-sm">{children}</table>
               </div>
             )
           },
           thead({ children }) {
-            return <thead className="bg-muted/50">{children}</thead>
+            return <thead className="bg-muted/50 sticky top-0 z-10">{children}</thead>
           },
           tbody({ children }) {
-            return <tbody>{children}</tbody>
+            return <tbody className="divide-y divide-border/50">{children}</tbody>
           },
           tr({ children }) {
-            return <tr className="border-t">{children}</tr>
+            return <tr className="transition-colors hover:bg-muted/30">{children}</tr>
           },
           th({ children }) {
-            return <th className="px-3 py-2 font-medium">{children}</th>
+            return <th className="px-3 py-2.5 font-semibold">{children}</th>
           },
           td({ children }) {
-            return <td className="px-3 py-2 align-top">{children}</td>
+            return <td className="px-3 py-2.5 align-top">{children}</td>
           },
           code({ className, children, ...props }) {
             const text = String(children)
